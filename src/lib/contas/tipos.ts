@@ -89,8 +89,9 @@ export type Item = {
   /** Lançada aqui com nota: a nota ainda não chegou na Takeat. */
   aguardandoNota: boolean;
   categorias: string[];
-  /** Quem lançou no painel. */
+  /** Quem lançou no painel (nome e login). */
   lancadaPor: string | null;
+  lancadaPorUsuario: string | null;
   /** Nota da Takeat ligada a uma conta já paga aqui: falta só a baixa lá (dia do pagamento). */
   pagaAqui: string | null;
 };
@@ -141,6 +142,7 @@ export function montarItens(takeat: Conta[], painel: Painel): Item[] {
       aguardandoNota: false,
       categorias: c.categorias.map((x) => x.nome),
       lancadaPor: null,
+      lancadaPorUsuario: null,
       pagaAqui: ligada?.pagamento?.dia ?? null,
     };
   });
@@ -163,6 +165,7 @@ export function montarItens(takeat: Conta[], painel: Painel): Item[] {
       aguardandoNota: c.comNota,
       categorias: [c.categoria],
       lancadaPor: c.nome,
+      lancadaPorUsuario: c.usuario,
       pagaAqui: null,
     }),
   );

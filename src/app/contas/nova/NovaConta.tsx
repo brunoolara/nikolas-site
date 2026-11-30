@@ -115,7 +115,7 @@ export default function NovaConta({ centros, fornecedores, chaves, hoje }: Props
         descricao,
       });
       if (!r.ok) return setErro(r.mensagem);
-      router.push("/contas");
+      router.push("/contas?lancada=1");
     });
   }
 

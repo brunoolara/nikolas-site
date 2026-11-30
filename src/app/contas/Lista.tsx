@@ -30,7 +30,16 @@ import {
   acaoPagueiPainel,
 } from "./acoes";
 
-type Props = { itens: Item[]; sugestoes: Sugestao[]; bancos: Opcao[]; formas: Opcao[]; hoje: string };
+type Props = {
+  itens: Item[];
+  sugestoes: Sugestao[];
+  bancos: Opcao[];
+  formas: Opcao[];
+  hoje: string;
+  /** Gestor vê os totais e o "Paguei"; o funcionário não (o servidor também barra). */
+  gestor: boolean;
+  usuario: string;
+};
 
 const ddmm = (data: string) => `${data.slice(8, 10)}/${data.slice(5, 7)}`;
 
@@ -58,7 +67,7 @@ function formaSugerida(item: Item, tipo: TipoCodigo, formas: Opcao[]): number | 
 
 type Aberta = { item: Item; modo: "pagar" | "colar" };
 
-export default function Lista({ itens, sugestoes, bancos, formas, hoje }: Props) {
+export default function Lista({ itens, sugestoes, bancos, formas, hoje, gestor, usuario }: Props) {
   const [pagas, setPagas] = useState<Record<string, { item: Item; dia: string }>>({});
   const [copiado, setCopiado] = useState<string | null>(null);
   const [aberta, setAberta] = useState<Aberta | null>(null);
@@ -114,7 +123,7 @@ export default function Lista({ itens, sugestoes, bancos, formas, hoje }: Props)
 
   const pagasAgora = Object.values(pagas);
   const emAberto = itens.filter((c) => !pagas[c.chave]);
-  const acoes = { ocupado, aoCopiar: copiar, aoAbrir: abrir, aoDesfazer: desfazer, aoApagar: apagar };
+  const acoes = { ocupado, gestor, usuario, aoCopiar: copiar, aoAbrir: abrir, aoDesfazer: desfazer, aoApagar: apagar };
 
   return (
     <>
@@ -167,7 +176,7 @@ export default function Lista({ itens, sugestoes, bancos, formas, hoje }: Props)
 
       {!emAberto.length ? (
         <p className="mt-8 rounded-[var(--p-raio)] border border-dashed border-linha bg-white/60 p-6 text-center text-sm text-cafe">
-          Nenhuma conta em aberto para os próximos 60 dias.
+          {gestor ? "Nenhuma conta em aberto para os próximos 60 dias." : "Nenhuma conta vence hoje nem nos próximos 7 dias."}
         </p>
       ) : null}
 
@@ -183,7 +192,7 @@ export default function Lista({ itens, sugestoes, bancos, formas, hoje }: Props)
                   <span className="group-open:hidden"> · ver</span>
                 </span>
               </h2>
-              <span className="shrink-0 font-semibold tabular-nums">{reais(total)}</span>
+              {gestor ? <span className="shrink-0 font-semibold tabular-nums">{reais(total)}</span> : null}
             </summary>
             <ul className="mt-3 space-y-3">
               {g.itens.map((c) => (
@@ -540,9 +549,12 @@ type PropsCartao = {
   aoAbrir: (c: Item, modo: Aberta["modo"]) => void;
   aoDesfazer: (c: Item) => void;
   aoApagar: (c: Item) => void;
+  gestor: boolean;
+  usuario: string;
 };
 
-function Cartao({ item, hoje, pagaEm, copiado, ocupado, aoCopiar, aoAbrir, aoDesfazer, aoApagar }: PropsCartao) {
+function Cartao(props: PropsCartao) {
+  const { item, hoje, pagaEm, copiado, ocupado, aoCopiar, aoAbrir, aoDesfazer, aoApagar, gestor, usuario } = props;
   const codigo = lerCodigo(item.codigo, hoje);
   const atrasada = item.data !== null && item.data < hoje;
   const combinada = item.formaPainel !== null && item.formaPainel !== "boleto";
@@ -554,6 +566,18 @@ function Cartao({ item, hoje, pagaEm, copiado, ocupado, aoCopiar, aoAbrir, aoDes
   const quando = item.data
     ? `${combinada ? (atrasada ? "Era para" : "Pagar") : atrasada ? "Venceu" : "Vence"} ${rotuloData(item.data)}`
     : "A programar";
+  // funcionário apaga só o que ele mesmo lançou (o servidor confere)
+  const podeApagar = item.painelId !== null && (gestor || item.lancadaPorUsuario === usuario);
+  const botaoCodigo =
+    codigo.tipo !== "nenhum" ? (
+      <button type="button" className="p-btn p-btn-primario" onClick={() => aoCopiar(item, codigo.copiar)}>
+        {copiado ? "Copiado ✓" : codigo.tipo === "pix" || codigo.tipo === "chave" ? "Copiar Pix" : "Copiar código"}
+      </button>
+    ) : item.takeatId !== null ? (
+      <button type="button" className="p-btn p-btn-secundario" onClick={() => aoAbrir(item, "colar")} disabled={ocupado}>
+        Colar código
+      </button>
+    ) : null;
   // cheque e dinheiro não têm o que copiar
   const semCodigoPrevisto = item.formaPainel === "cheque" || item.formaPainel === "dinheiro";
 
@@ -605,7 +629,7 @@ function Cartao({ item, hoje, pagaEm, copiado, ocupado, aoCopiar, aoAbrir, aoDes
 
       {item.pagaAqui ? (
         <p className="p-aviso p-aviso-alerta mt-3">
-          Paga pelo painel em {ddmm(item.pagaAqui)}. Falta a baixa na Takeat: toque em Paguei.
+          Paga pelo painel em {ddmm(item.pagaAqui)}. Falta a baixa na Takeat{gestor ? ": toque em Paguei" : ""}.
         </p>
       ) : null}
 
@@ -631,34 +655,30 @@ function Cartao({ item, hoje, pagaEm, copiado, ocupado, aoCopiar, aoAbrir, aoDes
         </p>
       ) : null}
 
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        {codigo.tipo !== "nenhum" ? (
-          <button type="button" className="p-btn p-btn-primario" onClick={() => aoCopiar(item, codigo.copiar)}>
-            {copiado ? "Copiado ✓" : codigo.tipo === "pix" || codigo.tipo === "chave" ? "Copiar Pix" : "Copiar código"}
+      {gestor ? (
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {botaoCodigo}
+          <button
+            type="button"
+            className={`p-btn p-btn-secundario ${botaoCodigo ? "" : "col-span-2"}`}
+            onClick={() => aoAbrir(item, "pagar")}
+            disabled={ocupado}
+          >
+            Paguei
           </button>
-        ) : item.takeatId !== null ? (
-          <button type="button" className="p-btn p-btn-secundario" onClick={() => aoAbrir(item, "colar")} disabled={ocupado}>
-            Colar código
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className={`p-btn p-btn-secundario ${codigo.tipo === "nenhum" && item.takeatId === null ? "col-span-2" : ""}`}
-          onClick={() => aoAbrir(item, "pagar")}
-          disabled={ocupado}
-        >
-          Paguei
-        </button>
-      </div>
+        </div>
+      ) : botaoCodigo ? (
+        <div className="mt-3 grid">{botaoCodigo}</div>
+      ) : null}
       {copiado ? <p className="mt-2 text-sm text-cafe">Agora abra o app do banco e cole.</p> : null}
-      {item.codigoAqui || item.painelId ? (
+      {item.codigoAqui || podeApagar ? (
         <div className="mt-2 flex justify-end gap-1">
           {item.codigoAqui ? (
             <button type="button" className="p-btn p-btn-fantasma p-btn-sm" onClick={() => aoAbrir(item, "colar")} disabled={ocupado}>
               Trocar o código
             </button>
           ) : null}
-          {item.painelId ? (
+          {podeApagar ? (
             <button type="button" className="p-btn p-btn-fantasma p-btn-sm" onClick={() => aoApagar(item)} disabled={ocupado}>
               Apagar
             </button>

@@ -2,6 +2,9 @@
 // - A pagar (padrão): vencidas, hoje, próximos dias e a programar, com "Copiar código" e "Paguei";
 // - Por mês (?ver=mes&mes=AAAA-MM): quanto vai para cada categoria no mês,
 //   pago e a pagar, e as compras sem nota fiscal.
+// Isso é a visão dos gestores. O funcionário (pedido do Bruno em 30/11/2026)
+// lança contas e vê só as de hoje e dos próximos 7 dias, cada uma com o seu
+// valor, sem total nenhum, sem "Por mês" e sem o "Paguei".
 
 import Link from "next/link";
 import Cabecalho from "@/components/painel/Cabecalho";
@@ -12,6 +15,7 @@ import { DIAS_ATRAS, lerAbertas, lerMes, lerOpcoes, type Conta } from "@/lib/con
 import { lerPainel } from "@/lib/contas/painel";
 import { montarItens, paraSubir, sugerirNotas, type Painel } from "@/lib/contas/tipos";
 import { mensagemDe } from "@/lib/takeat/cliente";
+import { ehGestor } from "@/lib/notificacoes/armazem";
 import Icone from "@/components/painel/Icone";
 import Lista from "./Lista";
 
@@ -31,17 +35,23 @@ const soma = (contas: { valor: number }[]) => contas.reduce((s, c) => s + c.valo
 
 export default async function Contas({ searchParams }: PageProps<"/contas">) {
   // o layout já barra, mas o Next pode pedir só a página sem rodar o layout
-  if (!(await exigir("contas")).liberado) return null;
+  const { sessao, liberado } = await exigir("contas");
+  if (!liberado) return null;
+  const gestor = ehGestor(sessao);
   const busca = await searchParams;
   const dia = hoje();
-  const porMes = busca.ver === "mes";
+  const porMes = gestor && busca.ver === "mes";
   const mes = typeof busca.mes === "string" && MES.test(busca.mes) ? busca.mes : dia.slice(0, 7);
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:py-10">
       <Cabecalho
         titulo="Contas a pagar"
-        descricao="As notas vêm da Takeat; o que não tem nota é lançado aqui. Conta que não aparece ainda não foi lançada: lance antes de pagar."
+        descricao={
+          gestor
+            ? "As notas vêm da Takeat; o que não tem nota é lançado aqui. Conta que não aparece ainda não foi lançada: lance antes de pagar."
+            : "O que vence hoje e nos próximos 7 dias. Boleto, Pix, cheque ou dinheiro sem nota: lance em Nova conta."
+        }
         acoes={
           <Link href="/contas/nova" className="p-btn p-btn-primario">
             <Icone nome="mais" className="h-4 w-4" />
@@ -49,20 +59,27 @@ export default async function Contas({ searchParams }: PageProps<"/contas">) {
           </Link>
         }
       />
-      <nav className="p-abas mt-6" aria-label="Visões">
-        <Link href="/contas" className="p-aba" aria-current={porMes ? undefined : "page"}>
-          A pagar
-        </Link>
-        <Link href={`/contas?ver=mes&mes=${mes}`} className="p-aba" aria-current={porMes ? "page" : undefined}>
-          Por mês
-        </Link>
-      </nav>
-      {porMes ? <PorMes mes={mes} dia={dia} /> : <APagar dia={dia} />}
+      {gestor ? (
+        <nav className="p-abas mt-6" aria-label="Visões">
+          <Link href="/contas" className="p-aba" aria-current={porMes ? undefined : "page"}>
+            A pagar
+          </Link>
+          <Link href={`/contas?ver=mes&mes=${mes}`} className="p-aba" aria-current={porMes ? "page" : undefined}>
+            Por mês
+          </Link>
+        </nav>
+      ) : null}
+      {busca.lancada === "1" && !porMes ? (
+        <p role="status" className="p-aviso p-aviso-ok mt-6">
+          Conta lançada.{gestor ? "" : " Aqui aparecem só as que vencem hoje e nos próximos 7 dias."}
+        </p>
+      ) : null}
+      {porMes ? <PorMes mes={mes} dia={dia} /> : <APagar dia={dia} gestor={gestor} usuario={sessao.usuario} />}
     </div>
   );
 }
 
-async function APagar({ dia }: { dia: string }) {
+async function APagar({ dia, gestor, usuario }: { dia: string; gestor: boolean; usuario: string }) {
   let dados: [Awaited<ReturnType<typeof lerAbertas>>, Awaited<ReturnType<typeof lerOpcoes>>];
   try {
     dados = await Promise.all([lerAbertas(), lerOpcoes()]);
@@ -84,6 +101,29 @@ async function APagar({ dia }: { dia: string }) {
     semPainel = true;
   }
   const itens = montarItens(contas, painel);
+  const aviso = semPainel ? (
+    <p role="alert" className="p-aviso p-aviso-erro mt-6">
+      Não consegui ler as contas lançadas no painel. A lista abaixo tem só as da Takeat.
+    </p>
+  ) : null;
+
+  // funcionário: só hoje e os próximos 7 dias, sem números de resumo
+  if (!gestor)
+    return (
+      <>
+        {aviso}
+        <Lista
+          itens={itens.filter((c) => c.data !== null && c.data >= dia && c.data <= somarDias(dia, 7))}
+          sugestoes={sugerirNotas(contas, painel)}
+          bancos={[]}
+          formas={[]}
+          hoje={dia}
+          gestor={false}
+          usuario={usuario}
+        />
+      </>
+    );
+
   const subir = paraSubir(painel);
   const vencidas = itens.filter((c) => c.data !== null && c.data < dia);
   const deHoje = itens.filter((c) => c.data === dia);
@@ -92,11 +132,7 @@ async function APagar({ dia }: { dia: string }) {
 
   return (
     <>
-      {semPainel ? (
-        <p role="alert" className="p-aviso p-aviso-erro mt-6">
-          Não consegui ler as contas lançadas no painel. A lista abaixo tem só as da Takeat.
-        </p>
-      ) : null}
+      {aviso}
       <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Kpi rotulo="Vencidas" valor={soma(vencidas)} n={vencidas.length} alerta={vencidas.length > 0} />
         <Kpi rotulo="Hoje" valor={soma(deHoje)} n={deHoje.length} />
@@ -125,6 +161,8 @@ async function APagar({ dia }: { dia: string }) {
         bancos={opcoes.contas}
         formas={opcoes.formas}
         hoje={dia}
+        gestor
+        usuario={usuario}
       />
     </>
   );

@@ -15,11 +15,15 @@ import { chaveFornecedor, FORMAS, type Forma, type Pagamento } from "@/lib/conta
 import { lerCodigo } from "@/lib/contas/codigo";
 import { ErroTakeat, mensagemDe } from "@/lib/takeat/cliente";
 import { registrar } from "@/lib/registro";
+import { ehGestor } from "@/lib/notificacoes/armazem";
 
 async function quem() {
   const s = await sessaoAtual();
   return s?.areas.includes("contas") ? s : null;
 }
+
+// Funcionário lança, cola código e liga nota; marcar como pago (e desfazer) é dos gestores.
+const SO_GESTOR: Resultado = { ok: false, mensagem: "Só os gestores marcam como pago." };
 
 // Em teste local (respostas da Takeat de arquivo), nada vai para o registro de verdade.
 const emTeste = () => process.env.NODE_ENV === "development" && Boolean(process.env.TAKEAT_FIXTURE_DIR);
@@ -44,6 +48,7 @@ export async function acaoPaguei(
 ): Promise<Resultado> {
   const s = await quem();
   if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  if (!ehGestor(s)) return SO_GESTOR;
   const dia = hoje();
   if (!Number.isInteger(id) || !Number.isInteger(dados.contaId)) return { ok: false, mensagem: "Conta inválida." };
   if (dados.formaId !== null && !Number.isInteger(dados.formaId)) return { ok: false, mensagem: "Forma inválida." };
@@ -163,6 +168,7 @@ export type PagamentoPainel = {
 export async function acaoPagueiPainel(id: string, d: PagamentoPainel): Promise<Resultado> {
   const s = await quem();
   if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  if (!ehGestor(s)) return SO_GESTOR;
   const dia = hoje();
   if (!FORMAS.includes(d.forma)) return { ok: false, mensagem: "Escolha a forma." };
   if (!DATA.test(d.dia) || d.dia > dia || d.dia < somarDias(dia, -60))
@@ -201,6 +207,7 @@ export async function acaoPagueiPainel(id: string, d: PagamentoPainel): Promise<
 export async function acaoDesfazerPainel(id: string): Promise<Resultado> {
   const s = await quem();
   if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  if (!ehGestor(s)) return SO_GESTOR;
   let rotulo = "";
   const erro = await alterarPainel((p) => {
     const c = p.contas.find((x) => x.id === id);
@@ -225,6 +232,7 @@ export async function acaoApagarPainel(id: string): Promise<Resultado> {
     if (!c) return "Esta conta já foi apagada.";
     if (c.pagamento || c.takeatId !== null || c.notaTakeat !== null)
       return "Conta paga ou ligada a uma nota não se apaga.";
+    if (!ehGestor(s) && c.usuario !== s.usuario) return "Só quem lançou ou um gestor apaga esta conta.";
     p.contas = p.contas.filter((x) => x.id !== id);
     rotulo = rotuloDe(c.fornecedor, c.valor);
   });
@@ -296,6 +304,7 @@ export async function acaoNaoELigar(painelId: string, takeatId: number): Promise
 export async function acaoDesfazer(id: number, titulo: string, valor: number): Promise<Resultado> {
   const s = await quem();
   if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  if (!ehGestor(s)) return SO_GESTOR;
   if (!Number.isInteger(id)) return { ok: false, mensagem: "Conta inválida." };
   try {
     await darBaixa(id, { pago: false });

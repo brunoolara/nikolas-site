@@ -69,7 +69,7 @@ const BLOCOS: Bloco[] = [
     href: "/contas",
     nome: "Contas",
     icone: "contas",
-    descricao: "O que vence hoje e nos próximos dias, o código para pagar e o “Paguei”, direto da Takeat.",
+    descricao: "Lançar as contas sem nota e ver o que vence nos próximos dias, com o código para pagar.",
   },
   {
     gestor: true,

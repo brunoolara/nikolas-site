@@ -30,5 +30,5 @@ export const ROTULO_AREA: Record<Area, string> = {
   estoque: "Estoque (contagem semanal)",
   "minha-caixinha": "Minha caixinha (só a parte da própria pessoa)",
   "caixinha-turno": "Caixinha do turno (tela do PC: marcar presença e pagar o turno de agora)",
-  contas: "Contas a pagar (ver o que vence, copiar o código e marcar como pago)",
+  contas: "Contas a pagar (lançar e ver o que vence na semana; os gestores veem os totais e marcam como pago)",
 };
