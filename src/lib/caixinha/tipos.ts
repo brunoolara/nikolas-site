@@ -8,8 +8,10 @@
 //   é proporcional a esse %: o que alguém deixa de receber fica com os outros,
 //   e o total pago no turno é sempre a parte da equipe.
 // - Corte do delivery (Bruno, 30/11/2026): quem é do delivery sai mais cedo e
-//   entra, com os 50%, só na taxa das mesas fechadas até 14h15 (almoço) ou
-//   22h15 (jantar). A taxa das mesas fechadas depois fica com quem ficou.
+//   entra, com o % dela no turno, só na taxa das mesas fechadas até o corte:
+//   almoço 14h15 (sábado 14h30, domingo 15h30), jantar 22h15. A taxa das mesas
+//   fechadas depois fica com quem ficou. Do delivery é quem tem 50% como parte
+//   de todo dia na Equipe, mesmo no domingo com parte cheia (Maria Fernanda).
 //   Vale a partir de 30/11/2026; os dias anteriores ficam como estavam (o
 //   delivery entrava na taxa toda).
 // - O consumo do funcionário na casa é descontado cheio; se o dia fechar
@@ -45,7 +47,9 @@ export type Pessoa = {
   pix?: ChavePix & { em: string; por: string };
 };
 
-const ehDomingo = (data: string) => new Date(`${data}T12:00:00Z`).getUTCDay() === 0;
+/** 0 = domingo, 6 = sábado. */
+const diaDaSemana = (data: string) => new Date(`${data}T12:00:00Z`).getUTCDay();
+const ehDomingo = (data: string) => diaDaSemana(data) === 0;
 
 /** O % com que a pessoa entra num turno do dia `data`, pela regra dela. */
 export const pctPadrao = (p: Pick<Pessoa, "parte" | "parteDomingo">, data: string): number =>
@@ -85,11 +89,20 @@ export function turnoAgora(agora = new Date()): { data: string; turno: Turno } {
 /** Quem trabalhou no turno e com quanto da parte (1 a 100). */
 export type Presenca = { id: string; pct: number };
 
-/** Quem entra com este % é do delivery. */
+/** O % do delivery. */
 export const PCT_DELIVERY = 50;
-export const ehDelivery = (p: Presenca) => p.pct === PCT_DELIVERY;
-/** Mesa fechada até esta hora (minutos do dia, horário de Ouro Fino) entra na parte do delivery. */
-export const CORTE_DELIVERY: Record<Turno, number> = { almoco: 14 * 60 + 15, jantar: 22 * 60 + 15 };
+/** Do delivery é quem tem 50% como parte de todo dia (no domingo pode ter outro %). */
+export const ehDelivery = (p: Pick<Pessoa, "parte">) => p.parte === PCT_DELIVERY;
+export const idsDelivery = (equipe: Pessoa[]) => new Set(equipe.filter(ehDelivery).map((p) => p.id));
+/**
+ * Mesa fechada até esta hora (minutos do dia, horário de Brasília) entra na
+ * parte do delivery: almoço 14h15, sábado 14h30, domingo 15h30; jantar 22h15.
+ */
+export function corteDelivery(data: string, turno: Turno): number {
+  if (turno === "jantar") return 22 * 60 + 15;
+  const semana = diaDaSemana(data);
+  return semana === 0 ? 15 * 60 + 30 : semana === 6 ? 14 * 60 + 30 : 14 * 60 + 15;
+}
 /** Primeiro dia com o corte do delivery. */
 export const CORTE_DESDE = "2026-11-30";
 
@@ -252,13 +265,18 @@ function dividir(bolo: number, presencas: Presenca[], centavosDe: Map<string, nu
 
 /**
  * Divide a parte da equipe na taxa entre os presentes, proporcional ao % de cada um.
- * Com `ateCorte` (a taxa das mesas fechadas até o corte do delivery), o delivery
- * entra só nessa parte; a do resto da taxa fica com quem não é do delivery.
+ * Com `ateCorte` (a taxa das mesas fechadas até o corte do delivery), quem está
+ * em `delivery` entra só nessa parte; a do resto da taxa fica com os outros.
  */
-export function repartir(taxa: number, presencas: Presenca[], ateCorte?: number | null): Map<string, number> {
+export function repartir(
+  taxa: number,
+  presencas: Presenca[],
+  ateCorte?: number | null,
+  delivery: ReadonlySet<string> = new Set(),
+): Map<string, number> {
   const centavosDe = new Map<string, number>(presencas.map((p) => [p.id, 0]));
   const validas = presencas.filter((p) => p.pct > 0);
-  const ficaram = validas.filter((p) => !ehDelivery(p));
+  const ficaram = validas.filter((p) => !delivery.has(p.id));
   const bolo = centavos(Math.max(0, taxa) * PARTE_EQUIPE);
   // sem corte, sem ninguém do delivery ou só gente do delivery: um bolo só
   if (ateCorte == null || ficaram.length === validas.length || !ficaram.length) dividir(bolo, validas, centavosDe);
@@ -285,11 +303,12 @@ export function partesDoDia(
   cortes: Cortes = {},
 ): ParteDia[] {
   const vazio = new Map<string, number>();
+  const delivery = idsDelivery(equipe);
   const almoco = turnos.includes("almoco")
-    ? repartir(taxa.almoco, dia.turnos.almoco.presencas, cortes.almoco)
+    ? repartir(taxa.almoco, dia.turnos.almoco.presencas, cortes.almoco, delivery)
     : vazio;
   const jantar = turnos.includes("jantar")
-    ? repartir(taxa.jantar, dia.turnos.jantar.presencas, cortes.jantar)
+    ? repartir(taxa.jantar, dia.turnos.jantar.presencas, cortes.jantar, delivery)
     : vazio;
   const consumo = new Map<string, number>();
   for (const c of dia.consumos)

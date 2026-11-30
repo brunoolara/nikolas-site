@@ -17,6 +17,7 @@ import { corteDoTurno, taxasDoPeriodo } from "./takeat";
 import { hoje, somarDias } from "@/lib/posts/tipos";
 import {
   diasEntre,
+  idsDelivery,
   partesDoDia,
   repartir,
   somarPagamento,
@@ -95,7 +96,7 @@ export function montarMinha(
       if (abertos.includes(t)) {
         const aberta = taxaAberta(d, t);
         taxa = aberta.taxa;
-        parte = repartir(taxa ?? 0, d.turnos[t].presencas, aberta.corte).get(pessoa) ?? 0;
+        parte = repartir(taxa ?? 0, d.turnos[t].presencas, aberta.corte, idsDelivery(equipe)).get(pessoa) ?? 0;
         pagamento = null;
       } else if (tp?.turno === t) {
         taxa = tp.taxa;

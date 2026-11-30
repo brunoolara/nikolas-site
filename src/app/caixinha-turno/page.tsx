@@ -14,7 +14,7 @@ import { rotuloData } from "@/lib/posts/tipos";
 import { lerEquipe, lerEstado, lerPagamento } from "@/lib/caixinha/armazem";
 import { corteDoTurno, taxaDoDia, type TaxaTakeat } from "@/lib/caixinha/takeat";
 import { turnoDoPc } from "@/lib/caixinha/turno-pc";
-import { arredondar, calcularDia, PARTE_EQUIPE, pctPadrao, repartir, ROTULO_TURNO } from "@/lib/caixinha/tipos";
+import { arredondar, calcularDia, idsDelivery, PARTE_EQUIPE, pctPadrao, repartir, ROTULO_TURNO } from "@/lib/caixinha/tipos";
 import Tela, { type PessoaTela } from "./Tela";
 
 const hora = (iso: string) =>
@@ -71,7 +71,7 @@ export default async function CaixinhaDoTurno() {
   // pago: as partes que foram pagas; aberto: a conta de agora
   const partes = pago
     ? new Map((pagoNoTurno?.partes ?? dia.fechamento!.partes).map((p) => [p.pessoa, p[turno]]))
-    : repartir(taxa ?? 0, presencas, corte);
+    : repartir(taxa ?? 0, presencas, corte, idsDelivery(equipe));
 
   const pessoas: PessoaTela[] = equipe
     .filter((p) => p.ativo || presencas.some((x) => x.id === p.id))

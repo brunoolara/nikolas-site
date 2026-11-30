@@ -12,7 +12,7 @@ import { mensagemDe, takeatGet } from "@/lib/takeat/cliente";
 import { comandasDoPeriodo, type Comanda } from "@/lib/takeat/comandas";
 import {
   arredondar,
-  CORTE_DELIVERY,
+  corteDelivery,
   CORTE_DESDE,
   TURNOS,
   type Cortes,
@@ -72,7 +72,7 @@ function classificar(iso: string): { data: string; turno: Turno } | null {
 function fechouAteOCorte(c: Comanda, lugar: { data: string; turno: Turno }): boolean {
   const fim = c.end_time || c.completed_at;
   const l = fim ? horaLocal(fim) : null;
-  return Boolean(l && l.data === lugar.data && l.minutos <= CORTE_DELIVERY[lugar.turno]);
+  return Boolean(l && l.data === lugar.data && l.minutos <= corteDelivery(lugar.data, lugar.turno));
 }
 
 /**

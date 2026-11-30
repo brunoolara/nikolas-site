@@ -12,7 +12,7 @@ import { lerDia, lerEquipe, lerEstado, lerPagamento } from "@/lib/caixinha/armaz
 import { cortesDoDia, taxaDoDia } from "@/lib/caixinha/takeat";
 import {
   calcularDia,
-  ehDelivery,
+  idsDelivery,
   juntarPartes,
   partesDoDia,
   pctPadrao,
@@ -77,8 +77,7 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
   const porTurno = fechado
     ? fechado.partes
     : juntarPartes(tp?.partes ?? [], partesDoDia(registro, taxa, equipe, abertos, cortes));
-  const ehDoDelivery = (t: Turno, pessoa: string) =>
-    registro.turnos[t].presencas.some((p) => p.id === pessoa && ehDelivery(p));
+  const delivery = idsDelivery(equipe);
   const ativos = equipe.filter((p) => p.ativo).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
   const ultimoPag = estado.pagamentos?.at(-1);
   const eUltimo = (id: string | undefined, fim: string) => (ultimoPag ? ultimoPag === id : estado.ultimoFechado === fim);
@@ -217,7 +216,7 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
           <DivisaoTurno
             turno={ver}
             taxa={taxa[ver]}
-            partes={porTurno.map((l) => ({ nome: l.nome, valor: l[ver], delivery: ehDoDelivery(ver, l.pessoa) }))}
+            partes={porTurno.map((l) => ({ nome: l.nome, valor: l[ver], delivery: delivery.has(l.pessoa) }))}
           >
             <BotaoTurno
               data={data}
