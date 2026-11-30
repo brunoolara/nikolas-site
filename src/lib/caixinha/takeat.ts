@@ -10,7 +10,16 @@
 import "server-only";
 import { mensagemDe, takeatGet } from "@/lib/takeat/cliente";
 import { comandasDoPeriodo, type Comanda } from "@/lib/takeat/comandas";
-import { arredondar, type Turno } from "./tipos";
+import {
+  arredondar,
+  CORTE_DELIVERY,
+  CORTE_DESDE,
+  TURNOS,
+  type Cortes,
+  type Dia,
+  type Turno,
+  type TurnoDia,
+} from "./tipos";
 
 /** Mesa aberta a partir desta hora (horário de Ouro Fino) é jantar. */
 const INICIO_JANTAR = 17 * 60;
@@ -18,7 +27,13 @@ const INICIO_JANTAR = 17 * 60;
 const FIM_MADRUGADA = 6 * 60;
 
 export type TaxaTakeat =
-  | { ok: true; taxa: Record<Turno, number>; comandas: Record<Turno, number> }
+  | {
+      ok: true;
+      taxa: Record<Turno, number>;
+      comandas: Record<Turno, number>;
+      /** A parte da taxa que veio de mesas fechadas até o corte do delivery. */
+      ateCorte: Record<Turno, number>;
+    }
   | { ok: false; motivo: string };
 
 /** "AAAA-MM-DD" e minutos do dia, no horário de Ouro Fino. */
@@ -52,6 +67,27 @@ function classificar(iso: string): { data: string; turno: Turno } | null {
   if (l.minutos < FIM_MADRUGADA) return { data: somarDias(l.data, -1), turno: "jantar" };
   return { data: l.data, turno: l.minutos >= INICIO_JANTAR ? "jantar" : "almoco" };
 }
+
+/** A mesa fechou até o corte do delivery do turno dela? Mesa ainda aberta fica depois. */
+function fechouAteOCorte(c: Comanda, lugar: { data: string; turno: Turno }): boolean {
+  const fim = c.end_time || c.completed_at;
+  const l = fim ? horaLocal(fim) : null;
+  return Boolean(l && l.data === lugar.data && l.minutos <= CORTE_DELIVERY[lugar.turno]);
+}
+
+/**
+ * Quanto da taxa do turno entra na parte do delivery. null = sem corte (dia
+ * antes da regra, taxa digitada à mão ou Takeat sem resposta): aí o delivery
+ * entra na taxa toda, como antes.
+ */
+export function corteDoTurno(data: string, turno: TurnoDia, t: Turno, tk: TaxaTakeat | null | undefined): number | null {
+  if (data < CORTE_DESDE || turno.taxaManual !== null || !tk?.ok) return null;
+  return tk.ateCorte[t];
+}
+
+/** O corte de cada turno pedido do dia (ver corteDoTurno). */
+export const cortesDoDia = (dia: Dia, tk: TaxaTakeat | null | undefined, turnos: Turno[] = TURNOS): Cortes =>
+  Object.fromEntries(turnos.map((t) => [t, corteDoTurno(dia.data, dia.turnos[t], t, tk)]));
 
 function taxaDaComanda(c: Comanda): number {
   if (c.status === "canceled" || c.delivery_canceled_at || c.is_delivery) return 0;
@@ -101,7 +137,12 @@ async function consultar(data: string): Promise<TaxaTakeat> {
 
 /** Soma a taxa de cada turno das comandas, separada pelos dias pedidos. */
 function somarTaxas(comandas: Comanda[], dias: string[]): Map<string, TaxaTakeat> {
-  const conta = new Map(dias.map((d) => [d, { taxa: { almoco: 0, jantar: 0 }, quantas: { almoco: 0, jantar: 0 } }]));
+  const conta = new Map(
+    dias.map((d) => [
+      d,
+      { taxa: { almoco: 0, jantar: 0 }, quantas: { almoco: 0, jantar: 0 }, ateCorte: { almoco: 0, jantar: 0 } },
+    ]),
+  );
   for (const c of comandas) {
     const valor = taxaDaComanda(c);
     if (!valor || !c.start_time) continue;
@@ -110,6 +151,7 @@ function somarTaxas(comandas: Comanda[], dias: string[]): Map<string, TaxaTakeat
     if (!lugar || !dia) continue;
     dia.taxa[lugar.turno] += valor;
     dia.quantas[lugar.turno] += 1;
+    if (fechouAteOCorte(c, lugar)) dia.ateCorte[lugar.turno] += valor;
   }
   return new Map(
     [...conta].map(([d, x]) => [
@@ -118,6 +160,7 @@ function somarTaxas(comandas: Comanda[], dias: string[]): Map<string, TaxaTakeat
         ok: true as const,
         taxa: { almoco: arredondar(x.taxa.almoco), jantar: arredondar(x.taxa.jantar) },
         comandas: x.quantas,
+        ateCorte: { almoco: arredondar(x.ateCorte.almoco), jantar: arredondar(x.ateCorte.jantar) },
       },
     ]),
   );

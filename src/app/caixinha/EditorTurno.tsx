@@ -17,6 +17,8 @@ type Props = {
   taxa: number;
   taxaManual: number | null;
   takeat: { taxa: number; comandas: number } | null;
+  /** Corte do delivery no turno aberto; `ate` null = taxa digitada (o delivery entra na taxa toda). */
+  delivery: { hora: string; ate: number | null } | null;
   partes: Record<string, number>;
   /** Marcado "Não pago no dia" (no PC ou na Caixinha); `em` já vem como "às 14:30". */
   encerrado: { em: string; por: string } | null;
@@ -25,7 +27,7 @@ type Props = {
 const numero = (texto: string) => Number(texto.replace(/\./g, "").replace(",", "."));
 
 export default function EditorTurno(props: Props) {
-  const { data, turno, fechado, pessoas, presencas, taxa, taxaManual, takeat, partes, encerrado } = props;
+  const { data, turno, fechado, pessoas, presencas, taxa, taxaManual, takeat, delivery, partes, encerrado } = props;
   const [aviso, setAviso] = useState("");
   const [ocupado, iniciar] = useTransition();
   const [digitando, setDigitando] = useState<string | null>(null);
@@ -88,6 +90,18 @@ export default function EditorTurno(props: Props) {
         ) : takeat ? (
           <p className="mt-1 text-cafe">
             Da Takeat, {takeat.comandas} {takeat.comandas === 1 ? "comanda paga" : "comandas pagas"}.
+          </p>
+        ) : null}
+        {delivery ? (
+          <p className="mt-1 text-cafe">
+            {delivery.ate === null ? (
+              "Com a taxa digitada, o delivery entra na taxa toda."
+            ) : (
+              <>
+                Mesas fechadas até {delivery.hora}:{" "}
+                <strong className="tabular-nums">{reais(delivery.ate)}</strong>. O delivery entra só nessa parte.
+              </>
+            )}
           </p>
         ) : null}
         {fechado ? null : digitando === null ? (

@@ -24,7 +24,9 @@ export async function caixinhaDoTurno(data: string, t: Turno): Promise<CaixinhaD
   if (turno.encerrado) {
     const taxa = turno.encerrado.taxa;
     if (taxa === null) return { situacao: "sem-taxa" };
-    const partes = partesDoDia(dia, { almoco: 0, jantar: 0, [t]: taxa }, await lerEquipe(), [t]);
+    const partes = partesDoDia(dia, { almoco: 0, jantar: 0, [t]: taxa }, await lerEquipe(), [t], {
+      [t]: turno.encerrado.corte ?? null,
+    });
     return { situacao: "a-pagar", valor: soma(partes, t) };
   }
   return turno.presencas.length ? { situacao: "aberta" } : { situacao: "vazia" };

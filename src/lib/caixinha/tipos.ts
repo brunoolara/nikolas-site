@@ -4,9 +4,14 @@
 // - 95% da taxa de cada turno vai para a equipe; os 5% restantes ficam com a casa
 //   (era 90% até 11/11/2026; dias fechados antes guardam o que foi pago).
 // - Almoço e jantar são divididos separados, entre quem trabalhou em cada um.
-// - Cada pessoa tem um % no turno (100 = parte cheia, 50 = meia parte). A divisão
+// - Cada pessoa tem um % no turno (100 = parte cheia, 50 = delivery). A divisão
 //   é proporcional a esse %: o que alguém deixa de receber fica com os outros,
 //   e o total pago no turno é sempre a parte da equipe.
+// - Corte do delivery (Bruno, 30/11/2026): quem é do delivery sai mais cedo e
+//   entra, com os 50%, só na taxa das mesas fechadas até 14h15 (almoço) ou
+//   22h15 (jantar). A taxa das mesas fechadas depois fica com quem ficou.
+//   Vale a partir de 30/11/2026; os dias anteriores ficam como estavam (o
+//   delivery entrava na taxa toda).
 // - O consumo do funcionário na casa é descontado cheio; se o dia fechar
 //   negativo, o saldo passa para o próximo dia em que a pessoa receber.
 // - Sócios não entram (simplesmente não são cadastrados na equipe).
@@ -14,8 +19,8 @@
 //   lançado num turno e descontado no pagamento dele. Quando o outro turno é
 //   pago, o dia fecha. Consumo antigo, sem turno, conta como do jantar.
 // - Cada pessoa pode ter um % padrão, usado quando ela é marcada no turno
-//   (Bruno, 12/11/2026): Maria Fernanda, Lorena e Andreia entram com meia
-//   parte (50%); a Maria Fernanda recebe parte cheia no domingo.
+//   (Bruno, 12/11/2026): Maria Fernanda, Lorena e Andreia entram como
+//   delivery (50%); a Maria Fernanda recebe parte cheia no domingo.
 //
 // Sem código de servidor aqui: as telas do navegador também usam.
 
@@ -61,16 +66,32 @@ export function turnoAgora(agora = new Date()): { data: string; turno: Turno } {
 /** Quem trabalhou no turno e com quanto da parte (1 a 100). */
 export type Presenca = { id: string; pct: number };
 
+/** Quem entra com este % é do delivery. */
+export const PCT_DELIVERY = 50;
+export const ehDelivery = (p: Presenca) => p.pct === PCT_DELIVERY;
+/** Mesa fechada até esta hora (minutos do dia, horário de Ouro Fino) entra na parte do delivery. */
+export const CORTE_DELIVERY: Record<Turno, number> = { almoco: 14 * 60 + 15, jantar: 22 * 60 + 15 };
+export const ROTULO_CORTE: Record<Turno, string> = { almoco: "14h15", jantar: "22h15" };
+/** Primeiro dia com o corte do delivery. */
+export const CORTE_DESDE = "2026-11-30";
+
+/**
+ * Quanto da taxa de cada turno veio de mesas fechadas até o corte do delivery.
+ * null (ou turno ausente) = sem corte: o delivery entra na taxa toda.
+ */
+export type Cortes = Partial<Record<Turno, number | null>>;
+
 export type TurnoDia = {
   presencas: Presenca[];
   /** Taxa digitada à mão. null = usa a da Takeat. */
   taxaManual: number | null;
   /**
    * Encerrado no PC do restaurante sem pagar ("Não pago no dia"): o PC não
-   * mexe mais nas presenças e o turno fica a pagar pelo Bruno. `taxa` é a que
-   * aparecia na hora, só para referência.
+   * mexe mais nas presenças e o turno fica a pagar pelo Bruno. `taxa` (e o
+   * `corte` do delivery) é a que aparecia na hora, para o aviso de quanto cada
+   * um tem a receber.
    */
-  encerrado?: { em: string; por: string; taxa: number | null };
+  encerrado?: { em: string; por: string; taxa: number | null; corte?: number | null };
 };
 
 export type Consumo = {
@@ -191,20 +212,14 @@ const centavos = (v: number) => Math.round(v * 100);
 export const arredondar = (v: number) => centavos(v) / 100;
 
 /**
- * Divide a parte da equipe na taxa entre os presentes, proporcional ao % de cada um.
- * Trabalha em centavos e entrega os centavos que sobram do arredondamento
- * para as maiores frações, para a soma bater exatamente com essa parte.
+ * Divide `bolo` (em centavos) entre `presencas`, proporcional ao % de cada um,
+ * somando em `centavosDe`. Os centavos que sobram do arredondamento vão para
+ * as maiores frações, para a soma bater exatamente com o bolo.
  */
-export function repartir(taxa: number, presencas: Presenca[]): Map<string, number> {
-  const resultado = new Map<string, number>();
-  const validas = presencas.filter((p) => p.pct > 0);
-  const soma = validas.reduce((s, p) => s + p.pct, 0);
-  const bolo = centavos(Math.max(0, taxa) * PARTE_EQUIPE);
-  if (!soma || !bolo) {
-    for (const p of presencas) resultado.set(p.id, 0);
-    return resultado;
-  }
-  const partes = validas.map((p) => {
+function dividir(bolo: number, presencas: Presenca[], centavosDe: Map<string, number>) {
+  const soma = presencas.reduce((s, p) => s + p.pct, 0);
+  if (!soma || bolo <= 0) return;
+  const partes = presencas.map((p) => {
     const exato = (bolo * p.pct) / soma;
     return { id: p.id, base: Math.floor(exato), resto: exato - Math.floor(exato) };
   });
@@ -214,26 +229,50 @@ export function repartir(taxa: number, presencas: Presenca[]): Map<string, numbe
     p.base += 1;
     sobra -= 1;
   }
-  for (const p of presencas) resultado.set(p.id, 0);
-  for (const p of partes) resultado.set(p.id, p.base / 100);
-  return resultado;
+  for (const p of partes) centavosDe.set(p.id, (centavosDe.get(p.id) ?? 0) + p.base);
+}
+
+/**
+ * Divide a parte da equipe na taxa entre os presentes, proporcional ao % de cada um.
+ * Com `ateCorte` (a taxa das mesas fechadas até o corte do delivery), o delivery
+ * entra só nessa parte; a do resto da taxa fica com quem não é do delivery.
+ */
+export function repartir(taxa: number, presencas: Presenca[], ateCorte?: number | null): Map<string, number> {
+  const centavosDe = new Map<string, number>(presencas.map((p) => [p.id, 0]));
+  const validas = presencas.filter((p) => p.pct > 0);
+  const ficaram = validas.filter((p) => !ehDelivery(p));
+  const bolo = centavos(Math.max(0, taxa) * PARTE_EQUIPE);
+  // sem corte, sem ninguém do delivery ou só gente do delivery: um bolo só
+  if (ateCorte == null || ficaram.length === validas.length || !ficaram.length) dividir(bolo, validas, centavosDe);
+  else {
+    const antes = Math.min(bolo, centavos(Math.max(0, ateCorte) * PARTE_EQUIPE));
+    dividir(antes, validas, centavosDe);
+    dividir(bolo - antes, ficaram, centavosDe);
+  }
+  return new Map([...centavosDe].map(([id, c]) => [id, c / 100]));
 }
 
 const porNome = <T extends { nome: string }>(x: T, y: T) => x.nome.localeCompare(y.nome, "pt-BR");
 
 /**
  * As partes de cada pessoa num dia, com as taxas já decididas. Com `turnos`,
- * conta só esses turnos (a taxa e o consumo lançado neles).
+ * conta só esses turnos (a taxa e o consumo lançado neles). `cortes`: quanto
+ * de cada taxa entra na parte do delivery (ver Cortes).
  */
 export function partesDoDia(
   dia: Dia,
   taxa: Record<Turno, number>,
   equipe: Pessoa[],
   turnos: Turno[] = TURNOS,
+  cortes: Cortes = {},
 ): ParteDia[] {
   const vazio = new Map<string, number>();
-  const almoco = turnos.includes("almoco") ? repartir(taxa.almoco, dia.turnos.almoco.presencas) : vazio;
-  const jantar = turnos.includes("jantar") ? repartir(taxa.jantar, dia.turnos.jantar.presencas) : vazio;
+  const almoco = turnos.includes("almoco")
+    ? repartir(taxa.almoco, dia.turnos.almoco.presencas, cortes.almoco)
+    : vazio;
+  const jantar = turnos.includes("jantar")
+    ? repartir(taxa.jantar, dia.turnos.jantar.presencas, cortes.jantar)
+    : vazio;
   const consumo = new Map<string, number>();
   for (const c of dia.consumos)
     if (turnos.includes(turnoDoConsumo(c))) consumo.set(c.pessoa, (consumo.get(c.pessoa) ?? 0) + c.valor);
@@ -295,7 +334,8 @@ export const calcularDia = (
   equipe: Pessoa[],
   saldos: Record<string, number>,
   turnos: Turno[] = TURNOS,
-) => somarPagamento([partesDoDia(dia, taxa, equipe, turnos)], saldos);
+  cortes: Cortes = {},
+) => somarPagamento([partesDoDia(dia, taxa, equipe, turnos, cortes)], saldos);
 
 /** Junta as partes de dois pagamentos do mesmo dia (turno pago antes + o resto). */
 export function juntarPartes(a: ParteDia[], b: ParteDia[]): ParteDia[] {

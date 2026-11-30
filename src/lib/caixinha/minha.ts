@@ -13,7 +13,7 @@
 
 import "server-only";
 import { lerDias, lerEquipe, lerEstado, lerPagamento } from "./armazem";
-import { taxasDoPeriodo } from "./takeat";
+import { corteDoTurno, taxasDoPeriodo } from "./takeat";
 import { hoje, somarDias } from "@/lib/posts/tipos";
 import {
   diasEntre,
@@ -23,6 +23,7 @@ import {
   TURNOS,
   turnoDoConsumo,
   turnosAbertos,
+  type Cortes,
   type Dia,
   type LinhaPagamento,
   type ParteDia,
@@ -63,7 +64,8 @@ export type MinhaCaixinha = {
   pagamentos: MeuPagamento[];
 };
 
-type TaxaAberta = (dia: Dia, turno: Turno) => number | null;
+/** A taxa de um turno aberto e quanto dela entra na parte do delivery (ver Cortes). */
+type TaxaAberta = (dia: Dia, turno: Turno) => { taxa: number | null; corte: number | null };
 
 /**
  * Monta a visão de uma pessoa a partir dos dias. Sem leitura nenhuma: as
@@ -91,8 +93,9 @@ export function montarMinha(
       let parte: number;
       let pagamento: string | null;
       if (abertos.includes(t)) {
-        taxa = taxaAberta(d, t);
-        parte = repartir(taxa ?? 0, d.turnos[t].presencas).get(pessoa) ?? 0;
+        const aberta = taxaAberta(d, t);
+        taxa = aberta.taxa;
+        parte = repartir(taxa ?? 0, d.turnos[t].presencas, aberta.corte).get(pessoa) ?? 0;
         pagamento = null;
       } else if (tp?.turno === t) {
         taxa = tp.taxa;
@@ -125,8 +128,13 @@ export function montarMinha(
 
     if (abertos.length) {
       const taxa: Record<Turno, number> = { almoco: 0, jantar: 0 };
-      for (const t of abertos) taxa[t] = taxaAberta(d, t) ?? 0;
-      partesAbertas.push(partesDoDia(d, taxa, equipe, abertos).filter((p) => p.pessoa === pessoa));
+      const cortes: Cortes = {};
+      for (const t of abertos) {
+        const aberta = taxaAberta(d, t);
+        taxa[t] = aberta.taxa ?? 0;
+        cortes[t] = aberta.corte;
+      }
+      partesAbertas.push(partesDoDia(d, taxa, equipe, abertos, cortes).filter((p) => p.pessoa === pessoa));
     }
   }
 
@@ -157,9 +165,9 @@ export async function lerMinhaCaixinha(pessoa: string): Promise<MinhaCaixinha> {
   const takeat = precisam.length ? await taxasDoPeriodo(precisam) : new Map();
   const taxaAberta: TaxaAberta = (d, t) => {
     const manual = d.turnos[t].taxaManual;
-    if (manual !== null) return manual;
+    if (manual !== null) return { taxa: manual, corte: null };
     const tk = takeat.get(d.data);
-    return tk?.ok ? tk.taxa[t] : null;
+    return { taxa: tk?.ok ? tk.taxa[t] : null, corte: corteDoTurno(d.data, d.turnos[t], t, tk) };
   };
 
   const { idsPagamentos, ...resto } = montarMinha(pessoa, dias, equipe, estado.saldos, taxaAberta);

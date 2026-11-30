@@ -11,13 +11,17 @@ import { exigir } from "@/lib/acessos/sessao";
 import { responsaveis } from "@/lib/caixinha/responsaveis";
 import { rotuloData } from "@/lib/posts/tipos";
 import { lerDia, lerEquipe, lerEstado, lerPagamento } from "@/lib/caixinha/armazem";
-import { taxaDoDia } from "@/lib/caixinha/takeat";
+import { corteDoTurno, taxaDoDia, type TaxaTakeat } from "@/lib/caixinha/takeat";
 import {
   arredondar,
   calcularDia,
+  CORTE_DESDE,
+  ehDelivery,
   PARTE_EQUIPE,
   pctPadrao,
+  reais,
   repartir,
+  ROTULO_CORTE,
   ROTULO_TURNO,
   turnoAgora,
 } from "@/lib/caixinha/tipos";
@@ -43,18 +47,24 @@ export default async function CaixinhaDoTurno() {
   // a taxa: congelada se já foi pago; senão a digitada pelo Bruno ou a da Takeat
   let taxa: number | null;
   let origem = "";
+  let tk: TaxaTakeat | null = null;
   if (pagoNoTurno) taxa = pagoNoTurno.taxa;
   else if (dia.fechamento) taxa = dia.fechamento.taxa[turno];
   else if (dia.turnos[turno].taxaManual !== null) {
     taxa = dia.turnos[turno].taxaManual;
     origem = "Lançada pelo Bruno.";
   } else {
-    const tk = await taxaDoDia(data);
+    tk = await taxaDoDia(data);
     taxa = tk.ok ? tk.taxa[turno] : null;
     origem = tk.ok
       ? `Da Takeat: ${tk.comandas[turno]} ${tk.comandas[turno] === 1 ? "comanda paga" : "comandas pagas"} até agora.`
       : `Sem a taxa da Takeat agora (${tk.motivo}).`;
   }
+
+  // quanto da taxa entra na parte do delivery (só no turno aberto)
+  const corte = pago ? null : corteDoTurno(data, dia.turnos[turno], turno, tk);
+  const comDelivery =
+    presencas.some(ehDelivery) && presencas.some((p) => p.pct > 0 && !ehDelivery(p)) && data >= CORTE_DESDE;
 
   // quanto cada um recebe: do pagamento feito, ou a conta do turno aberto
   const pagamento = pagamentoId ? await lerPagamento(pagamentoId) : null;
@@ -66,10 +76,15 @@ export default async function CaixinhaDoTurno() {
     if (pagamento?.turno === turno)
       for (const l of pagamento.linhas) recebe.set(l.pessoa, { valor: l.pagar, descontou: l.pagar < l[turno] });
   } else if (taxa !== null) {
-    for (const l of calcularDia(dia, { almoco: 0, jantar: 0, [turno]: taxa }, equipe, estado.saldos, [turno]))
+    for (const l of calcularDia(dia, { almoco: 0, jantar: 0, [turno]: taxa }, equipe, estado.saldos, [turno], {
+      [turno]: corte,
+    }))
       recebe.set(l.pessoa, { valor: l.pagar, descontou: l.pagar < l[turno] });
   }
-  const partes = repartir(taxa ?? 0, presencas);
+  // pago: as partes que foram pagas; aberto: a conta de agora
+  const partes = pago
+    ? new Map((pagoNoTurno?.partes ?? dia.fechamento!.partes).map((p) => [p.pessoa, p[turno]]))
+    : repartir(taxa ?? 0, presencas, corte);
 
   const pessoas: PessoaTela[] = equipe
     .filter((p) => p.ativo || presencas.some((x) => x.id === p.id))
@@ -102,6 +117,15 @@ export default async function CaixinhaDoTurno() {
         taxa={taxa}
         equipeRecebe={taxa === null ? null : arredondar(taxa * PARTE_EQUIPE)}
         origem={origem}
+        delivery={
+          !pago && comDelivery
+            ? corte !== null
+              ? `Mesas fechadas até ${ROTULO_CORTE[turno]}: ${reais(corte)}. O delivery entra só nessa parte.`
+              : dia.turnos[turno].taxaManual !== null
+                ? "Com a taxa lançada pelo Bruno, o delivery entra na taxa toda."
+                : ""
+            : ""
+        }
         pessoas={pessoas}
         pago={pago ? { em: hora(pago.em), por: pago.por } : null}
         encerrado={encerrado ? { em: hora(encerrado.em), por: encerrado.por } : null}

@@ -7,7 +7,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB }
 import { MONOGRAMA_SVG, WORDMARK_SVG } from "./marca-svg";
 import { rotuloData } from "@/lib/posts/tipos";
 import { lerDias, lerEquipe, lerEstado, lerPagamento } from "./armazem";
-import { taxasDoPeriodo } from "./takeat";
+import { cortesDoDia, taxasDoPeriodo } from "./takeat";
 import {
   diasEntre,
   MAX_DIAS_PAGAMENTO,
@@ -83,7 +83,7 @@ export async function previaComprovante(
     const tk = takeat.get(d.data);
     const taxa: Record<Turno, number> = { almoco: 0, jantar: 0 };
     for (const t of turnosDe(d)) taxa[t] = d.turnos[t].taxaManual ?? (tk?.ok ? tk.taxa[t] : 0);
-    return { data: d.data, partes: partesDoDia(d, taxa, equipe, turnosDe(d)) };
+    return { data: d.data, partes: partesDoDia(d, taxa, equipe, turnosDe(d), cortesDoDia(d, tk, turnosDe(d))) };
   });
   const linha = somarPagamento(
     partes.map((p) => p.partes),

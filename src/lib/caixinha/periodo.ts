@@ -4,7 +4,7 @@
 import "server-only";
 import { rotuloData } from "@/lib/posts/tipos";
 import { lerDias, lerEquipe } from "./armazem";
-import { taxasDoPeriodo } from "./takeat";
+import { cortesDoDia, taxasDoPeriodo } from "./takeat";
 import {
   diasEntre,
   MAX_DIAS_PAGAMENTO,
@@ -66,7 +66,10 @@ export async function montarPeriodo(ini: string, fim: string, estado: Estado) {
       pagoAntes,
       pessoas,
       consumo,
-      partes: partesDoDia(d, taxa, equipe, d.fechamento ? TURNOS : turnosAbertos(d)),
+      // dia já pago: as partes que foram pagas (com o corte do delivery, se teve)
+      partes: d.fechamento
+        ? d.fechamento.partes
+        : partesDoDia(d, taxa, equipe, turnosAbertos(d), cortesDoDia(d, tk, turnosAbertos(d))),
     };
   });
   const fechados = resumo.filter((r) => r.dia.fechamento);

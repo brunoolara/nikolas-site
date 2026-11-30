@@ -9,12 +9,16 @@ import Cabecalho from "@/components/painel/Cabecalho";
 import { exigir } from "@/lib/acessos/sessao";
 import { DATA, hoje, rotuloData, somarDias } from "@/lib/posts/tipos";
 import { lerDia, lerEquipe, lerEstado, lerPagamento } from "@/lib/caixinha/armazem";
-import { taxaDoDia } from "@/lib/caixinha/takeat";
+import { cortesDoDia, taxaDoDia } from "@/lib/caixinha/takeat";
 import {
   calcularDia,
+  CORTE_DESDE,
+  ehDelivery,
+  juntarPartes,
   partesDoDia,
   pctPadrao,
   reais,
+  ROTULO_CORTE,
   ROTULO_TURNO,
   TURNOS,
   turnoDoConsumo,
@@ -65,10 +69,24 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
         ? tp.taxa
         : (registro.turnos[t].taxaManual ?? (takeat?.ok ? takeat.taxa[t] : 0));
   }
+  // quanto da taxa de cada turno aberto entra na parte do delivery
+  const cortes = cortesDoDia(registro, takeat, abertos);
   // dia aberto: o pagamento que falta (sem o turno já pago)
-  const linhas = fechado ? (pagamento?.linhas ?? []) : calcularDia(registro, taxa, equipe, estado.saldos, abertos);
-  // o turno pago tem as presenças travadas, então a conta dá o que foi pago
-  const porTurno = fechado ? fechado.partes : partesDoDia(registro, taxa, equipe);
+  const linhas = fechado
+    ? (pagamento?.linhas ?? [])
+    : calcularDia(registro, taxa, equipe, estado.saldos, abertos, cortes);
+  // o turno pago fica com as partes que foram pagas; o aberto, com a conta de agora
+  const porTurno = fechado
+    ? fechado.partes
+    : juntarPartes(tp?.partes ?? [], partesDoDia(registro, taxa, equipe, abertos, cortes));
+  /** O corte do delivery num turno aberto, para mostrar; null se não tem delivery junto com o resto da equipe. */
+  const deliveryNo = (t: Turno) => {
+    const ps = registro.turnos[t].presencas.filter((p) => p.pct > 0);
+    if (!abertos.includes(t) || data < CORTE_DESDE || !ps.some(ehDelivery) || ps.every(ehDelivery)) return null;
+    return { hora: ROTULO_CORTE[t], ate: cortes[t] ?? null };
+  };
+  const ehDoDelivery = (t: Turno, pessoa: string) =>
+    registro.turnos[t].presencas.some((p) => p.id === pessoa && ehDelivery(p));
   const ativos = equipe.filter((p) => p.ativo).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
   const ultimoPag = estado.pagamentos?.at(-1);
   const eUltimo = (id: string | undefined, fim: string) => (ultimoPag ? ultimoPag === id : estado.ultimoFechado === fim);
@@ -189,6 +207,7 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
             taxa={taxa[t]}
             taxaManual={fechado || tp?.turno === t ? null : registro.turnos[t].taxaManual}
             takeat={takeat?.ok && tp?.turno !== t ? { taxa: takeat.taxa[t], comandas: takeat.comandas[t] } : null}
+            delivery={deliveryNo(t)}
             partes={Object.fromEntries(porTurno.map((l) => [l.pessoa, l[t]]))}
             encerrado={
               fechado || tp?.turno === t || !registro.turnos[t].encerrado
@@ -204,7 +223,12 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
 
       {ver ? (
         <>
-          <DivisaoTurno turno={ver} taxa={taxa[ver]} partes={porTurno.map((l) => ({ nome: l.nome, valor: l[ver] }))}>
+          <DivisaoTurno
+            turno={ver}
+            taxa={taxa[ver]}
+            delivery={deliveryNo(ver)}
+            partes={porTurno.map((l) => ({ nome: l.nome, valor: l[ver], delivery: ehDoDelivery(ver, l.pessoa) }))}
+          >
             <BotaoTurno
               data={data}
               turno={ver}
@@ -219,7 +243,7 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
           ) : !fechado ? (
             <Comprovantes
               fonte={{ ini: data, fim: data, turno: ver }}
-              linhas={calcularDia(registro, taxa, equipe, estado.saldos, [ver])}
+              linhas={calcularDia(registro, taxa, equipe, estado.saldos, [ver], cortes)}
               titulo={`do ${ROTULO_TURNO[ver].toLowerCase()}`}
             />
           ) : null}
@@ -291,12 +315,15 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
 function DivisaoTurno({
   turno,
   taxa,
+  delivery,
   partes,
   children,
 }: {
   turno: Turno;
   taxa: number;
-  partes: { nome: string; valor: number }[];
+  /** O corte do delivery no turno aberto (ver deliveryNo). */
+  delivery: { hora: string; ate: number | null } | null;
+  partes: { nome: string; valor: number; delivery: boolean }[];
   children?: React.ReactNode;
 }) {
   const lista = partes.filter((p) => p.valor > 0);
@@ -305,11 +332,19 @@ function DivisaoTurno({
     <section className="p-cartao mt-6 p-5">
       <h3 className="p-cartao-titulo">Divisão do {ROTULO_TURNO[turno].toLowerCase()}</h3>
       <p className="mt-1 text-sm text-cafe">Taxa do turno {reais(taxa)}</p>
+      {delivery?.ate != null ? (
+        <p className="mt-1 text-sm text-cafe">
+          Mesas fechadas até {delivery.hora}: {reais(delivery.ate)}. O delivery entra só nessa parte.
+        </p>
+      ) : null}
       {lista.length ? (
         <ul className="mt-3 divide-y divide-linha/70">
           {lista.map((p) => (
             <li key={p.nome} className="flex items-baseline justify-between gap-3 py-3">
-              <span className="text-lg font-semibold">{p.nome}</span>
+              <span className="text-lg font-semibold">
+                {p.nome}
+                {p.delivery ? <span className="ml-2 text-sm font-normal text-cafe">delivery</span> : null}
+              </span>
               <span className="text-xl font-semibold tabular-nums">{reais(p.valor)}</span>
             </li>
           ))}

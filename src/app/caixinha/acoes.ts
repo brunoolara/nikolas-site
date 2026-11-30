@@ -35,7 +35,7 @@ import {
   lerEstado,
   lerPagamento,
 } from "@/lib/caixinha/armazem";
-import { taxasDoPeriodo, type TaxaTakeat } from "@/lib/caixinha/takeat";
+import { corteDoTurno, cortesDoDia, taxasDoPeriodo, type TaxaTakeat } from "@/lib/caixinha/takeat";
 import { porNoPc, responsaveis } from "@/lib/caixinha/responsaveis";
 import {
   arredondar,
@@ -52,6 +52,7 @@ import {
   TURNOS,
   turnoDoConsumo,
   turnosAbertos,
+  type Cortes,
   type Dia,
   type Estado,
   type ParteDia,
@@ -79,6 +80,7 @@ function avisarNaoPagoDepois(data: string, turnos: Turno[], por: string) {
     try {
       const [dia, equipe] = await Promise.all([lerDia(data), lerEquipe()]);
       const taxa: Record<Turno, number> = { almoco: 0, jantar: 0 };
+      const cortes: Cortes = {};
       for (const t of turnos) {
         const guardada = dia.turnos[t].encerrado?.taxa;
         if (guardada == null) {
@@ -86,8 +88,9 @@ function avisarNaoPagoDepois(data: string, turnos: Turno[], por: string) {
           return;
         }
         taxa[t] = guardada;
+        cortes[t] = dia.turnos[t].encerrado?.corte ?? null;
       }
-      const linhas = somarPagamento([partesDoDia(dia, taxa, equipe, turnos)], {});
+      const linhas = somarPagamento([partesDoDia(dia, taxa, equipe, turnos, cortes)], {});
       await avisarFechamento({
         id: `nao-pago-${data}-${turnos.join("-")}`,
         oQue: `${turnos.length === 1 ? ROTULO_TURNO[turnos[0]] : "Almoço e jantar"} de ${curto(data)}`,
@@ -232,18 +235,23 @@ export async function acaoRemoverConsumo(data: string, id: string) {
  * A taxa de cada turno de cada dia, como vai no fechamento: a digitada, senão
  * a da Takeat; turno sem ninguém e sem taxa fica com zero. Só olha os turnos
  * que vão ser pagos (os outros ficam com zero). Devolve o motivo se algum dia
- * não puder fechar.
+ * não puder fechar. `cortes`: a parte de cada taxa que entra no delivery.
  */
 async function taxasParaFechar(
   dias: Dia[],
   turnosDe: (dia: Dia) => Turno[] = turnosAbertos,
-): Promise<{ ok: true; taxas: Map<string, Record<Turno, number>> } | { ok: false; mensagem: string }> {
+): Promise<
+  | { ok: true; taxas: Map<string, Record<Turno, number>>; cortes: Map<string, Cortes> }
+  | { ok: false; mensagem: string }
+> {
   const precisam = dias.filter((d) => turnosDe(d).some((t) => d.turnos[t].taxaManual === null)).map((d) => d.data);
   // no fechamento hoje e ontem são buscados de novo, sem a memória de alguns minutos
   const takeat = precisam.length ? await taxasDoPeriodo(precisam, true) : new Map<string, TaxaTakeat>();
   const taxas = new Map<string, Record<Turno, number>>();
+  const cortes = new Map<string, Cortes>();
   for (const dia of dias) {
     const tk = takeat.get(dia.data);
+    cortes.set(dia.data, cortesDoDia(dia, tk, turnosDe(dia)));
     const taxa: Record<Turno, number> = { almoco: 0, jantar: 0 };
     for (const t of turnosDe(dia)) {
       const manual = dia.turnos[t].taxaManual;
@@ -263,7 +271,7 @@ async function taxasParaFechar(
     }
     taxas.set(dia.data, taxa);
   }
-  return { ok: true, taxas };
+  return { ok: true, taxas, cortes };
 }
 
 /**
@@ -294,7 +302,9 @@ async function fecharPeriodo(nome: string, ini: string, fim: string): Promise<Re
     const id = idPagamento(ini, fim);
     const em = new Date().toISOString();
     // dia com um turno já pago: entra só o outro turno
-    const partes = dias.map((d) => partesDoDia(d, r.taxas.get(d.data)!, equipe, turnosAbertos(d)));
+    const partes = dias.map((d) =>
+      partesDoDia(d, r.taxas.get(d.data)!, equipe, turnosAbertos(d), r.cortes.get(d.data)),
+    );
     const linhas = somarPagamento(partes, estado.saldos);
     const saldos = saldosDepois(estado, linhas);
 
@@ -394,7 +404,7 @@ async function fecharTurno(nome: string, data: string, turno: string): Promise<R
     const r = await taxasParaFechar([dia], () => [turno]);
     if (!r.ok) return r;
     const taxa = r.taxas.get(data)!;
-    const partes = partesDoDia(dia, taxa, equipe, [turno]);
+    const partes = partesDoDia(dia, taxa, equipe, [turno], r.cortes.get(data));
     const linhas = somarPagamento([partes], estado.saldos);
     const id = idPagamento(data, data, turno);
     const em = new Date().toISOString();
@@ -667,10 +677,12 @@ export async function acaoPcNaoPago(data: string, turno: string, responsavel: st
     return { ok: false, mensagem: MUDOU_O_TURNO };
   }
   const t = agora.turno;
-  // a taxa que aparecia na tela, guardada só para referência
-  const manual = (await lerDia(agora.data)).turnos[t].taxaManual;
+  // a taxa que aparecia na tela (e o corte do delivery), para o aviso de quanto cada um tem a receber
+  const turnoLido = (await lerDia(agora.data)).turnos[t];
+  const manual = turnoLido.taxaManual;
   const tk = manual === null ? (await taxasDoPeriodo([agora.data])).get(agora.data) : undefined;
   const taxa = manual ?? (tk?.ok ? tk.taxa[t] : null);
+  const corte = corteDoTurno(agora.data, turnoLido, t, tk);
   let vazio = false;
   let jaEstava = false;
   const r = await mexerNoDia(
@@ -688,6 +700,7 @@ export async function acaoPcNaoPago(data: string, turno: string, responsavel: st
         em: new Date().toISOString(),
         por: nome,
         taxa,
+        corte,
       };
       return { ...dia, turnos: { ...dia.turnos, [t]: { ...dia.turnos[t], encerrado } } };
     },
@@ -729,7 +742,15 @@ export async function acaoNaoPago(data: string, turno: string | null): Promise<R
       const em = new Date().toISOString();
       const turnos = { ...dia.turnos };
       for (const t of marcados)
-        turnos[t] = { ...turnos[t], encerrado: { em, por: nome, taxa: turnos[t].taxaManual ?? (tk?.ok ? tk.taxa[t] : null) } };
+        turnos[t] = {
+          ...turnos[t],
+          encerrado: {
+            em,
+            por: nome,
+            taxa: turnos[t].taxaManual ?? (tk?.ok ? tk.taxa[t] : null),
+            corte: corteDoTurno(data, turnos[t], t, tk),
+          },
+        };
       return { ...dia, turnos };
     },
     turno ?? undefined,
