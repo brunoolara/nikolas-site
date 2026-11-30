@@ -11,6 +11,7 @@ import { chaveFornecedor, FORMAS, ROTULO_FORMA, type Forma } from "@/lib/contas/
 import { lerCodigo, ROTULO_CODIGO } from "@/lib/contas/codigo";
 import { reais } from "@/lib/caixinha/tipos";
 import { acaoNovaConta } from "../acoes";
+import LerDaFoto from "../LerDaFoto";
 
 type Props = { centros: Opcao[]; fornecedores: string[]; chaves: Record<string, string>; hoje: string };
 
@@ -156,21 +157,33 @@ export default function NovaConta({ centros, fornecedores, chaves, hoje }: Props
           <label htmlFor="codigo" className="p-rotulo">
             {ehBoleto ? "Código do boleto" : "Chave Pix ou Pix copia e cola"}
           </label>
-          <div className="mt-1 flex gap-2">
-            <textarea
-              id="codigo"
-              className="p-campo min-h-0 font-mono text-sm"
-              rows={2}
-              value={codigo}
-              onChange={(e) => mudarCodigo(e.target.value)}
-              placeholder={ehBoleto ? "Linha digitável (47 ou 48 números)" : "CNPJ, e-mail, telefone ou o código do Pix"}
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <button type="button" className="p-btn p-btn-secundario shrink-0" onClick={colar}>
+          <textarea
+            id="codigo"
+            className="p-campo mt-1 min-h-0 font-mono text-sm"
+            rows={2}
+            value={codigo}
+            onChange={(e) => mudarCodigo(e.target.value)}
+            placeholder={ehBoleto ? "Linha digitável (47 ou 48 números)" : "CNPJ, e-mail, telefone ou o código do Pix"}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <div className={`mt-2 grid gap-2 ${ehBoleto ? "grid-cols-2" : "grid-cols-1"}`}>
+            <button type="button" className="p-btn p-btn-secundario" onClick={colar}>
               Colar
             </button>
+            {ehBoleto ? (
+              <LerDaFoto
+                aoLer={(linha) => {
+                  setErro("");
+                  mudarCodigo(linha);
+                }}
+                aoErro={setErro}
+              />
+            ) : null}
           </div>
+          {ehBoleto && !codigo ? (
+            <span className="p-ajuda">Boleto de papel: “Ler da foto” e fotografe de perto a faixa do código de barras.</span>
+          ) : null}
           {chaveGuardada ? (
             <span className="p-ajuda">Chave guardada para este fornecedor.</span>
           ) : lido.tipo !== "nenhum" ? (

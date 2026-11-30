@@ -18,6 +18,7 @@ import { reais } from "@/lib/caixinha/tipos";
 import { rotuloData, somarDias } from "@/lib/posts/tipos";
 import { copiarTexto } from "@/lib/copiar";
 import type { Resultado } from "@/lib/acessos/acoes";
+import LerDaFoto from "./LerDaFoto";
 import {
   acaoApagarPainel,
   acaoColarCodigo,
@@ -469,6 +470,7 @@ function FormPagueiPainel(props: {
 function FormColar(props: { item: Item; hoje: string; ocupado: boolean; aoSalvar: (texto: string) => void }) {
   const { item, hoje, ocupado } = props;
   const [texto, setTexto] = useState(item.codigoAqui ? item.codigo : "");
+  const [erroFoto, setErroFoto] = useState("");
   const lido = lerCodigo(texto, hoje);
   const diferencas = [
     lido.valor !== null && Math.abs(lido.valor - item.valor) > 0.009 ? `diz ${reais(lido.valor)}` : "",
@@ -497,9 +499,19 @@ function FormColar(props: { item: Item; hoje: string; ocupado: boolean; aoSalvar
           spellCheck={false}
         />
       </label>
-      <button type="button" className="p-btn p-btn-secundario w-full" onClick={colar}>
-        Colar
-      </button>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" className="p-btn p-btn-secundario" onClick={colar}>
+          Colar
+        </button>
+        <LerDaFoto
+          aoLer={(linha) => {
+            setErroFoto("");
+            setTexto(linha);
+          }}
+          aoErro={setErroFoto}
+        />
+      </div>
+      {erroFoto ? <p className="p-aviso p-aviso-alerta">{erroFoto}</p> : null}
       {lido.tipo !== "nenhum" ? (
         <p className="p-aviso p-aviso-ok">
           Lido: {ROTULO_CODIGO[lido.tipo]}
@@ -512,7 +524,7 @@ function FormColar(props: { item: Item; hoje: string; ocupado: boolean; aoSalvar
       ) : null}
       <p className="text-sm text-cafe">Fica guardado no painel. Na Takeat, a conta continua sem o código.</p>
       <button type="submit" className="p-btn p-btn-primario w-full" disabled={ocupado || (!texto.trim() && !item.codigoAqui)}>
-        {ocupado ? "Gravando…" : texto.trim() ? "Salvar código" : "Tirar o código"}
+        {ocupado ? "Gravando…" : texto.trim() || !item.codigoAqui ? "Salvar código" : "Tirar o código"}
       </button>
     </form>
   );
