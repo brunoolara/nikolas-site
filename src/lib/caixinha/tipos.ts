@@ -90,7 +90,6 @@ export const PCT_DELIVERY = 50;
 export const ehDelivery = (p: Presenca) => p.pct === PCT_DELIVERY;
 /** Mesa fechada até esta hora (minutos do dia, horário de Ouro Fino) entra na parte do delivery. */
 export const CORTE_DELIVERY: Record<Turno, number> = { almoco: 14 * 60 + 15, jantar: 22 * 60 + 15 };
-export const ROTULO_CORTE: Record<Turno, string> = { almoco: "14h15", jantar: "22h15" };
 /** Primeiro dia com o corte do delivery. */
 export const CORTE_DESDE = "2026-11-30";
 

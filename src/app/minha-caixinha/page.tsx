@@ -6,15 +6,7 @@ import { exigir } from "@/lib/acessos/sessao";
 import { rotuloData } from "@/lib/posts/tipos";
 import { dataCompleta } from "@/lib/caixinha/comprovante";
 import { DIAS_MINHA, lerMinhaCaixinha, type MeuDia, type MeuPagamento } from "@/lib/caixinha/minha";
-import { CORTE_DESDE, PCT_DELIVERY, reais, ROTULO_CORTE, ROTULO_TURNO, type Turno } from "@/lib/caixinha/tipos";
-
-/** "delivery", "delivery, mesas fechadas até 14h15" (desde o corte) ou "70% da parte". */
-const rotuloPct = (pct: number, data: string, turno: Turno) =>
-  pct !== PCT_DELIVERY
-    ? `${pct}% da parte`
-    : data >= CORTE_DESDE
-      ? `delivery, mesas fechadas até ${ROTULO_CORTE[turno]}`
-      : "delivery";
+import { PCT_DELIVERY, reais, ROTULO_TURNO } from "@/lib/caixinha/tipos";
 
 const curta = (d: string) => d.slice(8, 10) + "/" + d.slice(5, 7);
 
@@ -115,7 +107,7 @@ function CartaoDia({ dia }: { dia: MeuDia }) {
               </p>
               <p className="mt-0.5 text-xs text-cafe">
                 {t.taxa === null ? "Taxa do turno ainda não chegou da Takeat" : `Taxa do turno ${reais(t.taxa)}`}
-                {t.pct !== 100 ? ` · ${rotuloPct(t.pct, dia.data, t.turno)}` : ""}
+                {t.pct !== 100 ? ` · ${t.pct === PCT_DELIVERY ? "delivery" : `${t.pct}% da parte`}` : ""}
               </p>
             </div>
             <div className="shrink-0 text-right">
