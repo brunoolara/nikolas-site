@@ -37,6 +37,7 @@ import {
 } from "@/lib/caixinha/armazem";
 import { corteDoTurno, cortesDoDia, taxasDoPeriodo, type TaxaTakeat } from "@/lib/caixinha/takeat";
 import { porNoPc, responsaveis } from "@/lib/caixinha/responsaveis";
+import { turnoDoPc } from "@/lib/caixinha/turno-pc";
 import {
   arredondar,
   diasEntre,
@@ -46,7 +47,6 @@ import {
   PAGAMENTO_ID,
   partesDoDia,
   pctPadrao,
-  turnoAgora,
   ROTULO_TURNO,
   somarPagamento,
   TURNOS,
@@ -607,7 +607,7 @@ const ENCERRADO = "Este turno já foi encerrado. Para mudar alguma coisa, fale c
  * de quem já está marcado não muda (ajuste fino é só na tela da Caixinha).
  */
 export async function acaoPcPresenca(data: string, turno: string, pessoa: string, presente: boolean): Promise<Resultado> {
-  const agora = turnoAgora();
+  const agora = await turnoDoPc();
   if (data !== agora.data || turno !== agora.turno) {
     revalidatePath("/caixinha-turno");
     return { ok: false, mensagem: MUDOU_O_TURNO };
@@ -653,7 +653,7 @@ export async function acaoPcPagarTurno(data: string, turno: string, responsavel:
   if (!(await quemNoPc())) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
   const nome = await responsavelNoPc(responsavel);
   if (!nome) return { ok: false, mensagem: ESCOLHA_O_NOME };
-  const agora = turnoAgora();
+  const agora = await turnoDoPc();
   if (data !== agora.data || turno !== agora.turno) {
     revalidatePath("/caixinha-turno");
     return { ok: false, mensagem: MUDOU_O_TURNO };
@@ -671,7 +671,7 @@ export async function acaoPcNaoPago(data: string, turno: string, responsavel: st
   if (!(await quemNoPc())) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
   const nome = await responsavelNoPc(responsavel);
   if (!nome) return { ok: false, mensagem: ESCOLHA_O_NOME };
-  const agora = turnoAgora();
+  const agora = await turnoDoPc();
   if (data !== agora.data || turno !== agora.turno) {
     revalidatePath("/caixinha-turno");
     return { ok: false, mensagem: MUDOU_O_TURNO };

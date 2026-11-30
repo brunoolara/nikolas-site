@@ -51,16 +51,35 @@ const ehDomingo = (data: string) => new Date(`${data}T12:00:00Z`).getUTCDay() ==
 export const pctPadrao = (p: Pick<Pessoa, "parte" | "parteDomingo">, data: string): number =>
   (ehDomingo(data) ? (p.parteDomingo ?? p.parte) : p.parte) ?? 100;
 
+/** O jantar começa nesta hora (minutos do dia, horário de Brasília). Bruno, 30/11/2026. */
+export const VIRADA_JANTAR = 17 * 60 + 59;
+/** Até esta hora da madrugada ainda é o jantar do dia anterior; depois, o almoço do dia. */
+export const VIRADA_ALMOCO = 1 * 60 + 59;
+
 /**
- * O dia de serviço e o turno de agora, no horário de Ouro Fino: almoço até as
- * 16h; depois, jantar até as 5h do dia seguinte (o jantar que passa da
- * meia-noite ainda é do dia anterior).
+ * O dia de serviço e o turno de agora, no horário de Brasília: almoço das
+ * 01h59 às 17h59; depois, jantar até as 01h59 do dia seguinte (o jantar que
+ * passa da meia-noite ainda é do dia anterior).
  */
 export function turnoAgora(agora = new Date()): { data: string; turno: Turno } {
-  const brasil = new Date(agora.getTime() - 3 * 3_600_000);
-  const hora = brasil.getUTCHours();
-  if (hora < 5) brasil.setUTCDate(brasil.getUTCDate() - 1);
-  return { data: brasil.toISOString().slice(0, 10), turno: hora >= 5 && hora < 16 ? "almoco" : "jantar" };
+  const p: Record<string, string> = {};
+  for (const x of new Intl.DateTimeFormat("en-GB", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(agora))
+    p[x.type] = x.value;
+  const minutos = (Number(p.hour) % 24) * 60 + Number(p.minute);
+  const data = `${p.year}-${p.month}-${p.day}`;
+  if (minutos < VIRADA_ALMOCO) {
+    const ontem = new Date(Date.UTC(+p.year, +p.month - 1, +p.day - 1)).toISOString().slice(0, 10);
+    return { data: ontem, turno: "jantar" };
+  }
+  return { data, turno: minutos >= VIRADA_JANTAR ? "jantar" : "almoco" };
 }
 
 /** Quem trabalhou no turno e com quanto da parte (1 a 100). */

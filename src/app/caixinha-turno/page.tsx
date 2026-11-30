@@ -1,6 +1,7 @@
 // Caixinha do turno: a tela que fica logada no PC do restaurante quando o
-// Bruno não está (pedido de 12/11/2026). Mostra só o turno de agora (almoço
-// até as 16h, depois o jantar): quem trabalhou, a taxa da Takeat menos os 5%
+// Bruno não está (pedido de 12/11/2026). Mostra só o turno de agora (vira às
+// 17h59 e às 01h59, ou assim que o turno é fechado: lib/caixinha/turno-pc.ts):
+// quem trabalhou, a taxa da Takeat menos os 5%
 // da casa e quanto cada um recebe. Quem está no PC marca a presença (cada um
 // entra com o % padrão dele) e pode fechar e pagar o turno. Taxa digitada,
 // % diferente, consumo, outros dias e reabrir ficam só na Caixinha do Bruno.
@@ -10,21 +11,10 @@ import AutoAtualizar from "@/app/operacao/AutoAtualizar";
 import { exigir } from "@/lib/acessos/sessao";
 import { responsaveis } from "@/lib/caixinha/responsaveis";
 import { rotuloData } from "@/lib/posts/tipos";
-import { lerDia, lerEquipe, lerEstado, lerPagamento } from "@/lib/caixinha/armazem";
+import { lerEquipe, lerEstado, lerPagamento } from "@/lib/caixinha/armazem";
 import { corteDoTurno, taxaDoDia, type TaxaTakeat } from "@/lib/caixinha/takeat";
-import {
-  arredondar,
-  calcularDia,
-  CORTE_DESDE,
-  ehDelivery,
-  PARTE_EQUIPE,
-  pctPadrao,
-  reais,
-  repartir,
-  ROTULO_CORTE,
-  ROTULO_TURNO,
-  turnoAgora,
-} from "@/lib/caixinha/tipos";
+import { turnoDoPc } from "@/lib/caixinha/turno-pc";
+import { arredondar, calcularDia, PARTE_EQUIPE, pctPadrao, repartir, ROTULO_TURNO } from "@/lib/caixinha/tipos";
 import Tela, { type PessoaTela } from "./Tela";
 
 const hora = (iso: string) =>
@@ -35,8 +25,7 @@ export default async function CaixinhaDoTurno() {
   const { sessao, liberado } = await exigir("caixinha-turno");
   if (!liberado) return null;
 
-  const { data, turno } = turnoAgora();
-  const [dia, equipe, estado] = await Promise.all([lerDia(data), lerEquipe(), lerEstado()]);
+  const [{ data, turno, dia }, equipe, estado] = await Promise.all([turnoDoPc(), lerEquipe(), lerEstado()]);
   const tp = dia.turnoPago;
   const pagoNoTurno = tp?.turno === turno ? tp : null;
   const pagamentoId = pagoNoTurno?.pagamento ?? dia.fechamento?.pagamento ?? null;
@@ -63,8 +52,6 @@ export default async function CaixinhaDoTurno() {
 
   // quanto da taxa entra na parte do delivery (só no turno aberto)
   const corte = pago ? null : corteDoTurno(data, dia.turnos[turno], turno, tk);
-  const comDelivery =
-    presencas.some(ehDelivery) && presencas.some((p) => p.pct > 0 && !ehDelivery(p)) && data >= CORTE_DESDE;
 
   // quanto cada um recebe: do pagamento feito, ou a conta do turno aberto
   const pagamento = pagamentoId ? await lerPagamento(pagamentoId) : null;
@@ -117,15 +104,6 @@ export default async function CaixinhaDoTurno() {
         taxa={taxa}
         equipeRecebe={taxa === null ? null : arredondar(taxa * PARTE_EQUIPE)}
         origem={origem}
-        delivery={
-          !pago && comDelivery
-            ? corte !== null
-              ? `Mesas fechadas até ${ROTULO_CORTE[turno]}: ${reais(corte)}. O delivery entra só nessa parte.`
-              : dia.turnos[turno].taxaManual !== null
-                ? "Com a taxa lançada pelo Bruno, o delivery entra na taxa toda."
-                : ""
-            : ""
-        }
         pessoas={pessoas}
         pago={pago ? { em: hora(pago.em), por: pago.por } : null}
         encerrado={encerrado ? { em: hora(encerrado.em), por: encerrado.por } : null}

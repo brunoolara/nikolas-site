@@ -130,7 +130,11 @@ export default function PostAberto({ post, master, fechar }: Props) {
         {ultima ? (
           <p className="mt-3 text-sm text-verde">
             ✓ Publicado por {ultima.por} em{" "}
-            {new Date(ultima.quando).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}
+            {new Date(ultima.quando).toLocaleString("pt-BR", {
+              dateStyle: "short",
+              timeStyle: "short",
+              timeZone: "America/Sao_Paulo",
+            })}
           </p>
         ) : null}
 

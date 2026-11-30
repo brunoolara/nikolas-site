@@ -12,13 +12,11 @@ import { lerDia, lerEquipe, lerEstado, lerPagamento } from "@/lib/caixinha/armaz
 import { cortesDoDia, taxaDoDia } from "@/lib/caixinha/takeat";
 import {
   calcularDia,
-  CORTE_DESDE,
   ehDelivery,
   juntarPartes,
   partesDoDia,
   pctPadrao,
   reais,
-  ROTULO_CORTE,
   ROTULO_TURNO,
   TURNOS,
   turnoDoConsumo,
@@ -79,12 +77,6 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
   const porTurno = fechado
     ? fechado.partes
     : juntarPartes(tp?.partes ?? [], partesDoDia(registro, taxa, equipe, abertos, cortes));
-  /** O corte do delivery num turno aberto, para mostrar; null se não tem delivery junto com o resto da equipe. */
-  const deliveryNo = (t: Turno) => {
-    const ps = registro.turnos[t].presencas.filter((p) => p.pct > 0);
-    if (!abertos.includes(t) || data < CORTE_DESDE || !ps.some(ehDelivery) || ps.every(ehDelivery)) return null;
-    return { hora: ROTULO_CORTE[t], ate: cortes[t] ?? null };
-  };
   const ehDoDelivery = (t: Turno, pessoa: string) =>
     registro.turnos[t].presencas.some((p) => p.id === pessoa && ehDelivery(p));
   const ativos = equipe.filter((p) => p.ativo).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
@@ -207,7 +199,6 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
             taxa={taxa[t]}
             taxaManual={fechado || tp?.turno === t ? null : registro.turnos[t].taxaManual}
             takeat={takeat?.ok && tp?.turno !== t ? { taxa: takeat.taxa[t], comandas: takeat.comandas[t] } : null}
-            delivery={deliveryNo(t)}
             partes={Object.fromEntries(porTurno.map((l) => [l.pessoa, l[t]]))}
             encerrado={
               fechado || tp?.turno === t || !registro.turnos[t].encerrado
@@ -226,7 +217,6 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
           <DivisaoTurno
             turno={ver}
             taxa={taxa[ver]}
-            delivery={deliveryNo(ver)}
             partes={porTurno.map((l) => ({ nome: l.nome, valor: l[ver], delivery: ehDoDelivery(ver, l.pessoa) }))}
           >
             <BotaoTurno
@@ -315,14 +305,11 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
 function DivisaoTurno({
   turno,
   taxa,
-  delivery,
   partes,
   children,
 }: {
   turno: Turno;
   taxa: number;
-  /** O corte do delivery no turno aberto (ver deliveryNo). */
-  delivery: { hora: string; ate: number | null } | null;
   partes: { nome: string; valor: number; delivery: boolean }[];
   children?: React.ReactNode;
 }) {
@@ -332,11 +319,6 @@ function DivisaoTurno({
     <section className="p-cartao mt-6 p-5">
       <h3 className="p-cartao-titulo">Divisão do {ROTULO_TURNO[turno].toLowerCase()}</h3>
       <p className="mt-1 text-sm text-cafe">Taxa do turno {reais(taxa)}</p>
-      {delivery?.ate != null ? (
-        <p className="mt-1 text-sm text-cafe">
-          Mesas fechadas até {delivery.hora}: {reais(delivery.ate)}. O delivery entra só nessa parte.
-        </p>
-      ) : null}
       {lista.length ? (
         <ul className="mt-3 divide-y divide-linha/70">
           {lista.map((p) => (

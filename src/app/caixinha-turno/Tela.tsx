@@ -26,8 +26,6 @@ type Props = {
   taxa: number | null;
   equipeRecebe: number | null;
   origem: string;
-  /** Explica o corte do delivery no turno aberto ("" se não tem delivery). */
-  delivery: string;
   pessoas: PessoaTela[];
   pago: { em: string; por: string } | null;
   /** Encerrado sem pagamento ("Não pago no dia"). */
@@ -39,7 +37,7 @@ type Props = {
 const rotuloPct = (pct: number) => (pct === 100 ? "" : pct === PCT_DELIVERY ? "delivery" : `${pct}% da parte`);
 
 export default function Tela(props: Props) {
-  const { data, turno, titulo, taxa, equipeRecebe, origem, delivery, pessoas, pago, encerrado, responsaveis } = props;
+  const { data, turno, titulo, taxa, equipeRecebe, origem, pessoas, pago, encerrado, responsaveis } = props;
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
   const [ocupado, iniciar] = useTransition();
   // quem está fechando: escolhido a cada vez, para o pagamento ficar no nome certo
@@ -93,7 +91,6 @@ export default function Tela(props: Props) {
           </div>
         </div>
         {origem ? <p className="mt-2 text-sm text-cafe">{origem}</p> : null}
-        {delivery ? <p className="mt-1 text-sm text-cafe">{delivery}</p> : null}
         {pago ? (
           <p className="p-aviso p-aviso-ok mt-4 text-base">
             {ROTULO_TURNO[turno]} pago às {pago.em} por {pago.por}. Para mudar alguma coisa, fale com o Bruno.
