@@ -121,10 +121,23 @@ function Detalhe({ f, caixinha }: { f: Fechamento; caixinha: CaixinhaDoTurno }) 
         <tbody>
           <Linha rotulo="Fundo para o próximo caixa" valor={r.fundoProximo} />
           <Linha rotulo="Dinheiro esperado em caixa" valor={r.esperado} />
-          <Linha rotulo="Dinheiro contado pelo caixa" valor={f.fundoFinal} />
         </tbody>
         <tfoot>
-          <Linha rotulo="Dinheiro a entregar ao gestor" valor={r.aEntregar} />
+          {/* o que o caixa contou é o que vai para o gestor (pedido do Bruno em 30/11/2026) */}
+          <Linha
+            forte
+            rotulo={
+              <>
+                Dinheiro a entregar ao gestor
+                <span className="block text-sm font-normal text-cafe">
+                  {Math.abs(f.diferenca) < 0.01
+                    ? "Igual ao esperado"
+                    : `${reais(Math.abs(f.diferenca))} a ${f.diferenca > 0 ? "mais" : "menos"} que o esperado`}
+                </span>
+              </>
+            }
+            valor={f.fundoFinal}
+          />
         </tfoot>
       </table>
 

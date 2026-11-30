@@ -187,8 +187,6 @@ export function resumir(f: Fechamento) {
     ...grupos,
     /** O que devia estar na gaveta: o "Sistema" do Dinheiro. */
     esperado,
-    /** O dinheiro que vai para o gestor: o esperado, já sem o fundo do próximo caixa (que é sangria). */
-    aEntregar: esperado,
     fundoProximo: r2(fundo.reduce((s, m) => s + m.valor, 0)),
     outrasSangrias: f.sangrias.filter((m) => !ehFundo(m)),
   };
