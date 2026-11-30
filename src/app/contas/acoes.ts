@@ -1,14 +1,18 @@
 "use server";
 
 // "Paguei" e "Desfazer": a única coisa que o painel grava na Takeat é a baixa
-// da conta. Quem marcou fica no registro do painel.
+// da conta. As contas lançadas no painel (sem nota, ou boleto esperando a
+// nota) ficam na loja do painel. Quem fez cada coisa fica no registro.
 
 import { revalidatePath } from "next/cache";
 import { sessaoAtual } from "@/lib/acessos/sessao";
 import type { Resultado } from "@/lib/acessos/acoes";
 import { DATA, hoje, somarDias } from "@/lib/posts/tipos";
 import { reais } from "@/lib/caixinha/tipos";
-import { darBaixa } from "@/lib/contas/takeat";
+import { darBaixa, lerAbertas, lerCentros } from "@/lib/contas/takeat";
+import { alterarPainel, novoId } from "@/lib/contas/painel";
+import { chaveFornecedor, FORMAS, type Forma, type Pagamento } from "@/lib/contas/tipos";
+import { lerCodigo } from "@/lib/contas/codigo";
 import { ErroTakeat, mensagemDe } from "@/lib/takeat/cliente";
 import { registrar } from "@/lib/registro";
 
@@ -57,6 +61,234 @@ export async function acaoPaguei(
       nome: s.nome,
       onde: `marcou como paga: ${rotuloDe(dados.titulo, dados.valor)}`,
     });
+  revalidatePath("/contas");
+  return { ok: true, mensagem: "" };
+}
+
+// ── Contas lançadas no painel ─────────────────────────────────────────────
+
+export type NovaConta = {
+  comNota: boolean;
+  forma: Forma;
+  codigo: string;
+  fornecedor: string;
+  guardarChave: boolean;
+  centroId: number;
+  valor: number;
+  /** Boleto: vencimento. Os outros: dia combinado ou null (a programar). */
+  data: string | null;
+  descricao: string;
+};
+
+const digitosDe = (codigo: string) => {
+  const c = lerCodigo(codigo, hoje());
+  return c.tipo === "boleto" || c.tipo === "consumo" ? c.copiar : null;
+};
+
+export async function acaoNovaConta(d: NovaConta): Promise<Resultado> {
+  const s = await quem();
+  if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  const dia = hoje();
+  const fornecedor = String(d.fornecedor ?? "").trim().replace(/\s+/g, " ");
+  const descricao = String(d.descricao ?? "").trim();
+  const forma = d.forma;
+  const codigo = forma === "boleto" || forma === "pix" ? String(d.codigo ?? "").trim() : "";
+  const valor = Math.round(Number(d.valor) * 100) / 100;
+  if (!FORMAS.includes(forma)) return { ok: false, mensagem: "Escolha a forma de pagamento." };
+  if (!fornecedor || fornecedor.length > 80) return { ok: false, mensagem: "Escreva o fornecedor (até 80 letras)." };
+  if (!Number.isFinite(valor) || valor <= 0 || valor >= 1_000_000) return { ok: false, mensagem: "Confira o valor." };
+  if (codigo.length > 600 || descricao.length > 200) return { ok: false, mensagem: "Texto comprido demais." };
+  if (forma === "boleto" && !codigo) return { ok: false, mensagem: "Cole o código do boleto." };
+  const data = d.data === null && forma !== "boleto" ? null : String(d.data ?? "");
+  if (data !== null && (!DATA.test(data) || data < somarDias(dia, -60) || data > somarDias(dia, 366)))
+    return { ok: false, mensagem: forma === "boleto" ? "Escolha o vencimento." : "Escolha o dia combinado." };
+
+  let centros: Awaited<ReturnType<typeof lerCentros>>;
+  let takeat: Awaited<ReturnType<typeof lerAbertas>>["contas"];
+  try {
+    [centros, { contas: takeat }] = await Promise.all([lerCentros(), lerAbertas()]);
+  } catch (erro) {
+    return { ok: false, mensagem: mensagemDe(erro) };
+  }
+  const centro = centros.find((c) => c.id === d.centroId);
+  if (!centro) return { ok: false, mensagem: "Escolha a categoria." };
+
+  // o mesmo boleto lançado duas vezes vira dois pagamentos
+  const digitos = digitosDe(codigo);
+  const naTakeat = digitos ? takeat.find((t) => digitosDe(t.codigo) === digitos) : undefined;
+  if (naTakeat)
+    return { ok: false, mensagem: `Este boleto já está lançado na Takeat: ${rotuloDe(naTakeat.titulo, naTakeat.valor)}.` };
+
+  const erro = await alterarPainel((p) => {
+    const repetida = digitos ? p.contas.find((c) => digitosDe(c.codigo) === digitos) : undefined;
+    if (repetida) return `Este boleto já foi lançado aqui: ${rotuloDe(repetida.fornecedor, repetida.valor)}.`;
+    p.contas.push({
+      id: novoId(),
+      criada: new Date().toISOString(),
+      usuario: s.usuario,
+      nome: s.nome,
+      fornecedor,
+      descricao,
+      centroId: centro.id,
+      categoria: centro.nome,
+      valor,
+      forma,
+      codigo,
+      data,
+      comNota: Boolean(d.comNota),
+      notaTakeat: null,
+      naoE: [],
+      pagamento: null,
+      takeatId: null,
+    });
+    if (forma === "pix" && d.guardarChave && lerCodigo(codigo, dia).tipo === "chave")
+      p.chaves[chaveFornecedor(fornecedor)] = codigo;
+  });
+  if (erro) return { ok: false, mensagem: erro };
+  if (!emTeste())
+    await registrar({ tipo: "conta", usuario: s.usuario, nome: s.nome, onde: `lançou: ${rotuloDe(fornecedor, valor)}` });
+  revalidatePath("/contas");
+  return { ok: true, mensagem: "" };
+}
+
+export type PagamentoPainel = {
+  forma: Forma;
+  dia: string;
+  contaId: number | null;
+  chequeNumero?: string;
+  bomPara?: string;
+  origem?: "sangria" | "outro";
+};
+
+export async function acaoPagueiPainel(id: string, d: PagamentoPainel): Promise<Resultado> {
+  const s = await quem();
+  if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  const dia = hoje();
+  if (!FORMAS.includes(d.forma)) return { ok: false, mensagem: "Escolha a forma." };
+  if (!DATA.test(d.dia) || d.dia > dia || d.dia < somarDias(dia, -60))
+    return { ok: false, mensagem: "Escolha o dia do pagamento (até hoje)." };
+  const pagamento: Pagamento = { dia: d.dia, forma: d.forma, contaId: null, usuario: s.usuario, nome: s.nome };
+  if (d.forma !== "dinheiro") {
+    if (!Number.isInteger(d.contaId)) return { ok: false, mensagem: "Escolha a conta de onde saiu." };
+    pagamento.contaId = d.contaId;
+  }
+  if (d.forma === "cheque") {
+    const numero = String(d.chequeNumero ?? "").trim();
+    const bomPara = String(d.bomPara ?? "");
+    if (!/^\d{1,12}$/.test(numero)) return { ok: false, mensagem: "Escreva o número do cheque." };
+    if (!DATA.test(bomPara) || bomPara < d.dia || bomPara > somarDias(d.dia, 180))
+      return { ok: false, mensagem: "Escolha o bom para (do dia da entrega em diante)." };
+    pagamento.cheque = { numero, bomPara };
+  }
+  if (d.forma === "dinheiro") {
+    if (d.origem !== "sangria" && d.origem !== "outro") return { ok: false, mensagem: "Diga de onde saiu o dinheiro." };
+    pagamento.origem = d.origem;
+  }
+  let rotulo = "";
+  const erro = await alterarPainel((p) => {
+    const c = p.contas.find((x) => x.id === id);
+    if (!c) return "Esta conta não existe mais. Recarregue a tela.";
+    if (c.pagamento) return "Esta conta já foi marcada como paga.";
+    c.pagamento = pagamento;
+    rotulo = rotuloDe(c.fornecedor, c.valor);
+  });
+  if (erro) return { ok: false, mensagem: erro };
+  if (!emTeste()) await registrar({ tipo: "conta", usuario: s.usuario, nome: s.nome, onde: `marcou como paga: ${rotulo}` });
+  revalidatePath("/contas");
+  return { ok: true, mensagem: "" };
+}
+
+export async function acaoDesfazerPainel(id: string): Promise<Resultado> {
+  const s = await quem();
+  if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  let rotulo = "";
+  const erro = await alterarPainel((p) => {
+    const c = p.contas.find((x) => x.id === id);
+    if (!c) return "Esta conta não existe mais. Recarregue a tela.";
+    if (c.takeatId !== null) return "Esta conta já subiu para a Takeat. Desfaça lá.";
+    c.pagamento = null;
+    rotulo = rotuloDe(c.fornecedor, c.valor);
+  });
+  if (erro) return { ok: false, mensagem: erro };
+  if (!emTeste())
+    await registrar({ tipo: "conta", usuario: s.usuario, nome: s.nome, onde: `desfez o pagamento: ${rotulo}` });
+  revalidatePath("/contas");
+  return { ok: true, mensagem: "" };
+}
+
+export async function acaoApagarPainel(id: string): Promise<Resultado> {
+  const s = await quem();
+  if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  let rotulo = "";
+  const erro = await alterarPainel((p) => {
+    const c = p.contas.find((x) => x.id === id);
+    if (!c) return "Esta conta já foi apagada.";
+    if (c.pagamento || c.takeatId !== null || c.notaTakeat !== null)
+      return "Conta paga ou ligada a uma nota não se apaga.";
+    p.contas = p.contas.filter((x) => x.id !== id);
+    rotulo = rotuloDe(c.fornecedor, c.valor);
+  });
+  if (erro) return { ok: false, mensagem: erro };
+  if (!emTeste()) await registrar({ tipo: "conta", usuario: s.usuario, nome: s.nome, onde: `apagou: ${rotulo}` });
+  revalidatePath("/contas");
+  return { ok: true, mensagem: "" };
+}
+
+/** Código do boleto ou Pix para uma conta da Takeat que veio sem. Vazio apaga. */
+export async function acaoColarCodigo(takeatId: number, codigo: string, titulo: string, valor: number): Promise<Resultado> {
+  const s = await quem();
+  if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  const texto = String(codigo ?? "").trim();
+  if (!Number.isInteger(takeatId)) return { ok: false, mensagem: "Conta inválida." };
+  if (texto.length > 600) return { ok: false, mensagem: "Código comprido demais." };
+  const erro = await alterarPainel((p) => {
+    if (texto) p.codigos[String(takeatId)] = texto;
+    else delete p.codigos[String(takeatId)];
+  });
+  if (erro) return { ok: false, mensagem: erro };
+  if (!emTeste())
+    await registrar({
+      tipo: "conta",
+      usuario: s.usuario,
+      nome: s.nome,
+      onde: `${texto ? "colou o código de" : "tirou o código de"}: ${rotuloDe(titulo, valor)}`,
+    });
+  revalidatePath("/contas");
+  return { ok: true, mensagem: "" };
+}
+
+/** "É o mesmo": a conta lançada aqui com nota passa a ser a nota da Takeat. */
+export async function acaoLigarNota(painelId: string, takeatId: number): Promise<Resultado> {
+  const s = await quem();
+  if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  if (!Number.isInteger(takeatId)) return { ok: false, mensagem: "Nota inválida." };
+  let rotulo = "";
+  const erro = await alterarPainel((p) => {
+    const c = p.contas.find((x) => x.id === painelId);
+    if (!c) return "Esta conta não existe mais. Recarregue a tela.";
+    if (c.notaTakeat !== null) return "Esta conta já está ligada a uma nota.";
+    if (p.contas.some((x) => x.notaTakeat === takeatId)) return "Esta nota já está ligada a outra conta.";
+    c.notaTakeat = takeatId;
+    rotulo = rotuloDe(c.fornecedor, c.valor);
+  });
+  if (erro) return { ok: false, mensagem: erro };
+  if (!emTeste())
+    await registrar({ tipo: "conta", usuario: s.usuario, nome: s.nome, onde: `ligou à nota da Takeat: ${rotulo}` });
+  revalidatePath("/contas");
+  return { ok: true, mensagem: "" };
+}
+
+/** "São diferentes": não sugerir mais esta nota para esta conta. */
+export async function acaoNaoELigar(painelId: string, takeatId: number): Promise<Resultado> {
+  const s = await quem();
+  if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  if (!Number.isInteger(takeatId)) return { ok: false, mensagem: "Nota inválida." };
+  const erro = await alterarPainel((p) => {
+    const c = p.contas.find((x) => x.id === painelId);
+    if (!c) return "Esta conta não existe mais. Recarregue a tela.";
+    if (!c.naoE.includes(takeatId)) c.naoE.push(takeatId);
+  });
+  if (erro) return { ok: false, mensagem: erro };
   revalidatePath("/contas");
   return { ok: true, mensagem: "" };
 }

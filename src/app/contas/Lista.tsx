@@ -1,107 +1,119 @@
 "use client";
 
-// A lista do celular: contas em aberto por prazo, cada uma com "Copiar
-// código" (a chave Pix ou o código do boleto que foi colado na Takeat) e
-// "Paguei", que pergunta conta, forma e dia e dá a baixa na Takeat. Depois
-// de pagar, a conta sai da lista (a Takeat já não a devolve em aberto) e fica
-// em "Pagas agora", com "Desfazer", até a tela ser recarregada.
+// A lista do celular: contas em aberto por prazo, da Takeat e lançadas no
+// painel, cada uma com "Copiar código" e "Paguei".
+// - Conta da Takeat: "Paguei" pergunta conta, forma e dia e dá a baixa lá;
+//   sem código, dá para colar o código aqui (fica no painel).
+// - Conta do painel: "Paguei" grava aqui (com número e bom para do cheque,
+//   ou de onde saiu o dinheiro); sobe para a Takeat na sessão da semana.
+// Depois de pagar, a conta sai da lista e fica em "Pagas agora", com
+// "Desfazer", até a tela ser recarregada. No topo, as notas que chegaram na
+// Takeat com o valor de um boleto lançado aqui "com nota": é o mesmo?
 
 import { useRef, useState, useTransition } from "react";
-import type { Conta, Opcao } from "@/lib/contas/takeat";
+import type { Opcao } from "@/lib/contas/takeat";
+import { FORMAS, ROTULO_FORMA, type Forma, type Item, type Sugestao } from "@/lib/contas/tipos";
 import { lerCodigo, ROTULO_CODIGO, type TipoCodigo } from "@/lib/contas/codigo";
 import { reais } from "@/lib/caixinha/tipos";
 import { rotuloData, somarDias } from "@/lib/posts/tipos";
 import { copiarTexto } from "@/lib/copiar";
-import { acaoDesfazer, acaoPaguei } from "./acoes";
+import type { Resultado } from "@/lib/acessos/acoes";
+import {
+  acaoApagarPainel,
+  acaoColarCodigo,
+  acaoDesfazer,
+  acaoDesfazerPainel,
+  acaoLigarNota,
+  acaoNaoELigar,
+  acaoPaguei,
+  acaoPagueiPainel,
+} from "./acoes";
 
-type Props = { contas: Conta[]; bancos: Opcao[]; formas: Opcao[]; hoje: string };
+type Props = { itens: Item[]; sugestoes: Sugestao[]; bancos: Opcao[]; formas: Opcao[]; hoje: string };
 
 const ddmm = (data: string) => `${data.slice(8, 10)}/${data.slice(5, 7)}`;
 
 // Os mesmos cortes dos números do topo, para os totais baterem.
-function grupos(contas: Conta[], hoje: string) {
+function grupos(itens: Item[], hoje: string) {
   const semana = somarDias(hoje, 7);
   const lista = [
-    { nome: "Vencidas", contas: contas.filter((c) => c.vencimento < hoje), aberto: true },
-    { nome: "Hoje", contas: contas.filter((c) => c.vencimento === hoje), aberto: true },
-    { nome: "Próximos 7 dias", contas: contas.filter((c) => c.vencimento > hoje && c.vencimento <= semana), aberto: true },
-    { nome: "Mais para frente", contas: contas.filter((c) => c.vencimento > semana), aberto: false },
+    { nome: "Vencidas", itens: itens.filter((c) => c.data !== null && c.data < hoje), aberto: true },
+    { nome: "Hoje", itens: itens.filter((c) => c.data === hoje), aberto: true },
+    { nome: "Próximos 7 dias", itens: itens.filter((c) => c.data !== null && c.data > hoje && c.data <= semana), aberto: true },
+    { nome: "Mais para frente", itens: itens.filter((c) => c.data !== null && c.data > semana), aberto: false },
+    { nome: "A programar", itens: itens.filter((c) => c.data === null), aberto: true },
   ];
-  return lista.filter((g) => g.contas.length);
+  return lista.filter((g) => g.itens.length);
 }
 
-function formaSugerida(conta: Conta, tipo: TipoCodigo, formas: Opcao[]): number | null {
+function formaSugerida(item: Item, tipo: TipoCodigo, formas: Opcao[]): number | null {
   const procurar = (nome: string) => formas.find((f) => f.nome.toLowerCase() === nome)?.id ?? null;
   // pelo nome: a forma da conta pode ser a repetida que saiu da lista
-  if (conta.forma) return procurar(conta.forma.toLowerCase()) ?? conta.formaId;
+  if (item.forma) return procurar(item.forma.toLowerCase()) ?? item.formaId;
   if (tipo === "boleto" || tipo === "consumo") return procurar("boleto");
   if (tipo === "pix" || tipo === "chave") return procurar("pix");
   return null;
 }
 
-export default function Lista({ contas, bancos, formas, hoje }: Props) {
-  const [pagas, setPagas] = useState<Record<number, { conta: Conta; dia: string }>>({});
-  const [copiado, setCopiado] = useState<number | null>(null);
-  const [aberta, setAberta] = useState<Conta | null>(null);
+type Aberta = { item: Item; modo: "pagar" | "colar" };
+
+export default function Lista({ itens, sugestoes, bancos, formas, hoje }: Props) {
+  const [pagas, setPagas] = useState<Record<string, { item: Item; dia: string }>>({});
+  const [copiado, setCopiado] = useState<string | null>(null);
+  const [aberta, setAberta] = useState<Aberta | null>(null);
   const [erro, setErro] = useState("");
   const [ocupado, iniciar] = useTransition();
   const janela = useRef<HTMLDialogElement>(null);
   const contaPadrao = bancos.find((b) => /caixa/i.test(b.nome))?.id ?? bancos[0]?.id ?? 0;
 
-  async function copiar(conta: Conta, texto: string) {
+  async function copiar(item: Item, texto: string) {
     if (await copiarTexto(texto)) {
-      setCopiado(conta.id);
-      setTimeout(() => setCopiado((c) => (c === conta.id ? null : c)), 4000);
+      setCopiado(item.chave);
+      setTimeout(() => setCopiado((c) => (c === item.chave ? null : c)), 4000);
     } else setErro("Não consegui copiar. Toque e segure no código para copiar à mão.");
   }
 
-  function abrir(conta: Conta) {
+  function abrir(item: Item, modo: Aberta["modo"]) {
     setErro("");
-    setAberta(conta);
+    setAberta({ item, modo });
     janela.current?.showModal();
   }
 
-  function confirmar(form: FormData) {
-    const conta = aberta;
-    if (!conta) return;
-    const forma = Number(form.get("forma"));
-    const dados = {
-      dia: String(form.get("dia")),
-      contaId: Number(form.get("conta")),
-      formaId: forma > 0 ? forma : null,
-      titulo: conta.titulo,
-      valor: conta.valor,
-    };
+  /** Roda a ação; se der certo, fecha a janela e faz o resto. */
+  function rodar(acao: () => Promise<Resultado>, depois?: () => void) {
+    setErro("");
     iniciar(async () => {
-      const r = await acaoPaguei(conta.id, dados);
-      if (!r.ok) {
-        setErro(r.mensagem);
-        return;
-      }
-      setPagas((p) => ({ ...p, [conta.id]: { conta, dia: dados.dia } }));
+      const r = await acao();
+      if (!r.ok) return setErro(r.mensagem);
+      depois?.();
       janela.current?.close();
     });
   }
 
-  function desfazer(conta: Conta) {
-    setErro("");
-    iniciar(async () => {
-      const r = await acaoDesfazer(conta.id, conta.titulo, conta.valor);
-      if (!r.ok) {
-        setErro(r.mensagem);
-        return;
-      }
-      setPagas((p) => {
-        const novo = { ...p };
-        delete novo[conta.id];
-        return novo;
-      });
-    });
+  function pagou(item: Item, dia: string) {
+    setPagas((p) => ({ ...p, [item.chave]: { item, dia } }));
   }
 
-  const codigoAberta = aberta ? lerCodigo(aberta.codigo, hoje) : null;
+  function desfazer(item: Item) {
+    rodar(
+      () => (item.takeatId !== null ? acaoDesfazer(item.takeatId, item.titulo, item.valor) : acaoDesfazerPainel(item.painelId!)),
+      () =>
+        setPagas((p) => {
+          const novo = { ...p };
+          delete novo[item.chave];
+          return novo;
+        }),
+    );
+  }
+
+  function apagar(item: Item) {
+    if (!item.painelId || !confirm(`Apagar a conta de ${item.titulo} (${reais(item.valor)})?`)) return;
+    rodar(() => acaoApagarPainel(item.painelId!));
+  }
+
   const pagasAgora = Object.values(pagas);
-  const emAberto = contas.filter((c) => !pagas[c.id]);
+  const emAberto = itens.filter((c) => !pagas[c.chave]);
+  const acoes = { ocupado, aoCopiar: copiar, aoAbrir: abrir, aoDesfazer: desfazer, aoApagar: apagar };
 
   return (
     <>
@@ -111,22 +123,42 @@ export default function Lista({ contas, bancos, formas, hoje }: Props) {
         </p>
       ) : null}
 
+      {sugestoes.map((s) => (
+        <section key={s.painelId} className="p-cartao mt-6 border-[var(--color-verde)] p-4">
+          <p className="font-semibold">Chegou a nota de um boleto lançado aqui</p>
+          <p className="mt-1 text-sm text-cafe">
+            Lançado aqui: {s.fornecedor} · {reais(s.valor)}
+            {s.data ? ` · ${ddmm(s.data)}` : ""}
+            <br />
+            Na Takeat: {s.tituloNota} · Nota {s.nota} · vence {ddmm(s.vencimentoNota)}
+          </p>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              className="p-btn p-btn-primario"
+              disabled={ocupado}
+              onClick={() => rodar(() => acaoLigarNota(s.painelId, s.takeatId))}
+            >
+              É o mesmo: ligar
+            </button>
+            <button
+              type="button"
+              className="p-btn p-btn-secundario"
+              disabled={ocupado}
+              onClick={() => rodar(() => acaoNaoELigar(s.painelId, s.takeatId))}
+            >
+              São diferentes
+            </button>
+          </div>
+        </section>
+      ))}
+
       {pagasAgora.length ? (
         <section className="mt-8">
           <h2 className="font-display text-xl">Pagas agora</h2>
           <ul className="mt-3 space-y-3">
-            {pagasAgora.map(({ conta, dia }) => (
-              <Cartao
-                key={conta.id}
-                conta={conta}
-                hoje={hoje}
-                pagaEm={dia}
-                copiado={false}
-                ocupado={ocupado}
-                aoCopiar={copiar}
-                aoPagar={abrir}
-                aoDesfazer={desfazer}
-              />
+            {pagasAgora.map(({ item, dia }) => (
+              <Cartao key={item.chave} item={item} hoje={hoje} pagaEm={dia} copiado={false} {...acoes} />
             ))}
           </ul>
         </section>
@@ -134,36 +166,27 @@ export default function Lista({ contas, bancos, formas, hoje }: Props) {
 
       {!emAberto.length ? (
         <p className="mt-8 rounded-[var(--p-raio)] border border-dashed border-linha bg-white/60 p-6 text-center text-sm text-cafe">
-          Nenhuma conta em aberto lançada na Takeat para os próximos 60 dias.
+          Nenhuma conta em aberto para os próximos 60 dias.
         </p>
       ) : null}
 
       {grupos(emAberto, hoje).map((g) => {
-        const total = g.contas.reduce((s, c) => s + c.valor, 0);
+        const total = g.itens.reduce((s, c) => s + c.valor, 0);
         return (
           <details key={g.nome} open={g.aberto} className="group mt-8">
             <summary className="-my-2 flex cursor-pointer list-none items-baseline justify-between gap-3 py-2 [&::-webkit-details-marker]:hidden">
               <h2 className={`font-display text-xl ${g.nome === "Vencidas" ? "text-[var(--p-vermelho)]" : ""}`}>
                 {g.nome}
                 <span className="ml-2 font-sans text-sm font-normal text-cafe">
-                  {g.contas.length} {g.contas.length === 1 ? "conta" : "contas"}
+                  {g.itens.length} {g.itens.length === 1 ? "conta" : "contas"}
                   <span className="group-open:hidden"> · ver</span>
                 </span>
               </h2>
               <span className="shrink-0 font-semibold tabular-nums">{reais(total)}</span>
             </summary>
             <ul className="mt-3 space-y-3">
-              {g.contas.map((c) => (
-                <Cartao
-                  key={c.id}
-                  conta={c}
-                  hoje={hoje}
-                  copiado={copiado === c.id}
-                  ocupado={ocupado}
-                  aoCopiar={copiar}
-                  aoPagar={abrir}
-                  aoDesfazer={desfazer}
-                />
+              {g.itens.map((c) => (
+                <Cartao key={c.chave} item={c} hoje={hoje} copiado={copiado === c.chave} {...acoes} />
               ))}
             </ul>
           </details>
@@ -173,115 +196,365 @@ export default function Lista({ contas, bancos, formas, hoje }: Props) {
       <dialog
         ref={janela}
         className="p-folha"
-        aria-label="Confirmar pagamento"
+        aria-label={aberta?.modo === "colar" ? "Colar código" : "Confirmar pagamento"}
         onClose={() => setAberta(null)}
         onClick={(e) => {
           if (e.target === e.currentTarget && !ocupado) e.currentTarget.close();
         }}
       >
-        {aberta && codigoAberta ? (
-          <form action={confirmar} className="p-folha-corpo space-y-4" key={aberta.id}>
+        {aberta ? (
+          <div className="p-folha-corpo space-y-4" key={`${aberta.item.chave}-${aberta.modo}`}>
             <div className="mx-auto h-1 w-10 rounded-full bg-linha" aria-hidden="true" />
-            <div>
-              <h2 className="font-display text-xl">Confirmar pagamento</h2>
-              <p className="mt-1 text-sm text-cafe">
-                {aberta.titulo} · <strong className="text-tinta">{reais(aberta.valor)}</strong> · vence{" "}
-                {ddmm(aberta.vencimento)}
-              </p>
-            </div>
-            <label className="block">
-              <span className="p-rotulo">Saiu de qual conta</span>
-              <select name="conta" className="p-campo mt-1 w-full" defaultValue={aberta.contaId ?? contaPadrao} required>
-                {bancos.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.nome}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block">
-              <span className="p-rotulo">Forma</span>
-              <select
-                name="forma"
-                className="p-campo mt-1 w-full"
-                defaultValue={formaSugerida(aberta, codigoAberta.tipo, formas) ?? 0}
-              >
-                <option value={0}>Não informar</option>
-                {formas.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.nome}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block">
-              <span className="p-rotulo">Dia em que pagou</span>
-              <input
-                type="date"
-                name="dia"
-                className="p-campo mt-1 w-full"
-                defaultValue={hoje}
-                max={hoje}
-                min={somarDias(hoje, -60)}
-                required
+            {aberta.modo === "colar" ? (
+              <FormColar
+                item={aberta.item}
+                hoje={hoje}
+                ocupado={ocupado}
+                aoSalvar={(texto) =>
+                  rodar(() => acaoColarCodigo(aberta.item.takeatId!, texto, aberta.item.titulo, aberta.item.valor))
+                }
               />
-            </label>
+            ) : aberta.item.takeatId !== null ? (
+              <FormBaixa
+                item={aberta.item}
+                bancos={bancos}
+                formas={formas}
+                contaPadrao={contaPadrao}
+                hoje={hoje}
+                ocupado={ocupado}
+                aoConfirmar={(d) =>
+                  rodar(
+                    () => acaoPaguei(aberta.item.takeatId!, { ...d, titulo: aberta.item.titulo, valor: aberta.item.valor }),
+                    () => pagou(aberta.item, d.dia),
+                  )
+                }
+              />
+            ) : (
+              <FormPagueiPainel
+                item={aberta.item}
+                bancos={bancos}
+                contaPadrao={contaPadrao}
+                hoje={hoje}
+                ocupado={ocupado}
+                aoConfirmar={(d) =>
+                  rodar(
+                    () => acaoPagueiPainel(aberta.item.painelId!, d),
+                    () => pagou(aberta.item, d.dia),
+                  )
+                }
+              />
+            )}
             {erro ? (
               <p role="alert" className="p-aviso p-aviso-erro">
                 {erro}
               </p>
             ) : null}
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <button
-                type="button"
-                className="p-btn p-btn-secundario"
-                onClick={() => janela.current?.close()}
-                disabled={ocupado}
-              >
-                Cancelar
-              </button>
-              <button type="submit" className="p-btn p-btn-primario" disabled={ocupado}>
-                {ocupado ? "Gravando na Takeat…" : "Confirmar pagamento"}
-              </button>
-            </div>
-          </form>
+            <button
+              type="button"
+              className="p-btn p-btn-secundario w-full"
+              onClick={() => janela.current?.close()}
+              disabled={ocupado}
+            >
+              Cancelar
+            </button>
+          </div>
         ) : null}
       </dialog>
     </>
   );
 }
 
+function Titulo({ titulo, item }: { titulo: string; item: Item }) {
+  return (
+    <div>
+      <h2 className="font-display text-xl">{titulo}</h2>
+      <p className="mt-1 text-sm text-cafe">
+        {item.titulo} · <strong className="text-tinta">{reais(item.valor)}</strong>
+        {item.data ? ` · ${item.formaPainel && item.formaPainel !== "boleto" ? "combinado para" : "vence"} ${ddmm(item.data)}` : ""}
+      </p>
+    </div>
+  );
+}
+
+/** Baixa na Takeat: a conta já está lá. */
+function FormBaixa(props: {
+  item: Item;
+  bancos: Opcao[];
+  formas: Opcao[];
+  contaPadrao: number;
+  hoje: string;
+  ocupado: boolean;
+  aoConfirmar: (d: { dia: string; contaId: number; formaId: number | null }) => void;
+}) {
+  const { item, bancos, formas, contaPadrao, hoje, ocupado } = props;
+  const tipo = lerCodigo(item.codigo, hoje).tipo;
+  return (
+    <form
+      className="space-y-4"
+      action={(form) => {
+        const forma = Number(form.get("forma"));
+        props.aoConfirmar({
+          dia: String(form.get("dia")),
+          contaId: Number(form.get("conta")),
+          formaId: forma > 0 ? forma : null,
+        });
+      }}
+    >
+      <Titulo titulo="Confirmar pagamento" item={item} />
+      <label className="block">
+        <span className="p-rotulo">Saiu de qual conta</span>
+        <select name="conta" className="p-campo mt-1 w-full" defaultValue={item.contaId ?? contaPadrao} required>
+          {bancos.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.nome}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block">
+        <span className="p-rotulo">Forma</span>
+        <select name="forma" className="p-campo mt-1 w-full" defaultValue={formaSugerida(item, tipo, formas) ?? 0}>
+          <option value={0}>Não informar</option>
+          {formas.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.nome}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block">
+        <span className="p-rotulo">Dia em que pagou</span>
+        <input
+          type="date"
+          name="dia"
+          className="p-campo mt-1 w-full"
+          defaultValue={item.pagaAqui ?? hoje}
+          max={hoje}
+          min={somarDias(hoje, -60)}
+          required
+        />
+      </label>
+      <button type="submit" className="p-btn p-btn-primario w-full" disabled={ocupado}>
+        {ocupado ? "Gravando na Takeat…" : "Confirmar pagamento"}
+      </button>
+    </form>
+  );
+}
+
+/** Conta lançada no painel: o pagamento fica aqui até a sessão da semana. */
+function FormPagueiPainel(props: {
+  item: Item;
+  bancos: Opcao[];
+  contaPadrao: number;
+  hoje: string;
+  ocupado: boolean;
+  aoConfirmar: (d: {
+    forma: Forma;
+    dia: string;
+    contaId: number | null;
+    chequeNumero?: string;
+    bomPara?: string;
+    origem?: "sangria" | "outro";
+  }) => void;
+}) {
+  const { item, bancos, contaPadrao, hoje, ocupado } = props;
+  const [forma, setForma] = useState<Forma>(item.formaPainel ?? "pix");
+  return (
+    <form
+      className="space-y-4"
+      action={(form) => {
+        props.aoConfirmar({
+          forma,
+          dia: String(form.get("dia")),
+          contaId: forma === "dinheiro" ? null : Number(form.get("conta")),
+          ...(forma === "cheque"
+            ? { chequeNumero: String(form.get("numero")), bomPara: String(form.get("bompara")) }
+            : {}),
+          ...(forma === "dinheiro" ? { origem: form.get("origem") === "sangria" ? "sangria" : "outro" } : {}),
+        });
+      }}
+    >
+      <Titulo titulo="Confirmar pagamento" item={item} />
+      <fieldset>
+        <legend className="p-rotulo">Forma</legend>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {FORMAS.map((f) => (
+            <button key={f} type="button" className="p-chip" aria-pressed={forma === f} onClick={() => setForma(f)}>
+              {ROTULO_FORMA[f]}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+
+      {forma === "cheque" ? (
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block">
+            <span className="p-rotulo">Nº do cheque</span>
+            <input name="numero" inputMode="numeric" pattern="\d{1,12}" className="p-campo mt-1 tabular-nums" required />
+          </label>
+          <label className="block">
+            <span className="p-rotulo">Bom para</span>
+            <input
+              type="date"
+              name="bompara"
+              className="p-campo mt-1"
+              defaultValue={item.data && item.data > hoje ? item.data : hoje}
+              min={somarDias(hoje, -60)}
+              required
+            />
+          </label>
+        </div>
+      ) : null}
+
+      {forma === "dinheiro" ? (
+        <fieldset className="space-y-2">
+          <legend className="p-rotulo">De onde saiu o dinheiro</legend>
+          <label className="p-cartao flex items-start gap-3 p-3">
+            <input type="radio" name="origem" value="sangria" required className="mt-1" />
+            <span>
+              <span className="block font-semibold">Do caixa do restaurante (sangria)</span>
+              <span className="block text-sm text-cafe">Já entra na Takeat como Caixa Diário. Não sobe de novo.</span>
+            </span>
+          </label>
+          <label className="p-cartao flex items-start gap-3 p-3">
+            <input type="radio" name="origem" value="outro" className="mt-1" />
+            <span>
+              <span className="block font-semibold">De outro lugar</span>
+              <span className="block text-sm text-cafe">Sobe para a Takeat na sessão da semana.</span>
+            </span>
+          </label>
+        </fieldset>
+      ) : (
+        <label className="block">
+          <span className="p-rotulo">Saiu de qual conta</span>
+          <select name="conta" className="p-campo mt-1 w-full" defaultValue={contaPadrao} required>
+            {bancos.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.nome}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      <label className="block">
+        <span className="p-rotulo">{forma === "cheque" ? "Dia em que entregou o cheque" : "Dia em que pagou"}</span>
+        <input
+          type="date"
+          name="dia"
+          className="p-campo mt-1 w-full"
+          defaultValue={hoje}
+          max={hoje}
+          min={somarDias(hoje, -60)}
+          required
+        />
+      </label>
+
+      <p className="text-sm text-cafe">
+        {item.aguardandoNota
+          ? "Com nota: quem vai para a Takeat é a nota, quando chegar pelo Manifesto."
+          : forma === "cheque"
+            ? "O cheque conta como saída da conta no bom para. Sobe para a Takeat na sessão da semana."
+            : "Sobe para a Takeat na sessão da semana."}
+      </p>
+
+      <button type="submit" className="p-btn p-btn-primario w-full" disabled={ocupado}>
+        {ocupado ? "Gravando…" : "Confirmar pagamento"}
+      </button>
+    </form>
+  );
+}
+
+/** Código colado aqui para uma conta da Takeat que veio sem. */
+function FormColar(props: { item: Item; hoje: string; ocupado: boolean; aoSalvar: (texto: string) => void }) {
+  const { item, hoje, ocupado } = props;
+  const [texto, setTexto] = useState(item.codigoAqui ? item.codigo : "");
+  const lido = lerCodigo(texto, hoje);
+  const diferencas = [
+    lido.valor !== null && Math.abs(lido.valor - item.valor) > 0.009 ? `diz ${reais(lido.valor)}` : "",
+    lido.vencimento !== null && item.data && lido.vencimento !== item.data ? `vence em ${ddmm(lido.vencimento)}` : "",
+  ].filter(Boolean);
+
+  async function colar() {
+    try {
+      setTexto((await navigator.clipboard.readText()).trim());
+    } catch {
+      // sem permissão: a pessoa cola à mão no campo
+    }
+  }
+
+  return (
+    <form className="space-y-4" action={() => props.aoSalvar(texto)}>
+      <Titulo titulo="Código para pagar" item={item} />
+      <label className="block">
+        <span className="p-rotulo">Código do boleto, chave Pix ou Pix copia e cola</span>
+        <textarea
+          className="p-campo mt-1 min-h-0 font-mono text-sm"
+          rows={3}
+          value={texto}
+          onChange={(e) => setTexto(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </label>
+      <button type="button" className="p-btn p-btn-secundario w-full" onClick={colar}>
+        Colar
+      </button>
+      {lido.tipo !== "nenhum" ? (
+        <p className="p-aviso p-aviso-ok">
+          Lido: {ROTULO_CODIGO[lido.tipo]}
+          {lido.valor !== null ? ` · ${reais(lido.valor)}` : ""}
+          {lido.vencimento ? ` · vence ${ddmm(lido.vencimento)}` : ""}
+        </p>
+      ) : null}
+      {diferencas.length ? (
+        <p className="p-aviso p-aviso-alerta">Confira: o código {diferencas.join(" e ")}, diferente da conta.</p>
+      ) : null}
+      <p className="text-sm text-cafe">Fica guardado no painel. Na Takeat, a conta continua sem o código.</p>
+      <button type="submit" className="p-btn p-btn-primario w-full" disabled={ocupado || (!texto.trim() && !item.codigoAqui)}>
+        {ocupado ? "Gravando…" : texto.trim() ? "Salvar código" : "Tirar o código"}
+      </button>
+    </form>
+  );
+}
+
 type PropsCartao = {
-  conta: Conta;
+  item: Item;
   hoje: string;
   pagaEm?: string;
   copiado: boolean;
   ocupado: boolean;
-  aoCopiar: (c: Conta, texto: string) => void;
-  aoPagar: (c: Conta) => void;
-  aoDesfazer: (c: Conta) => void;
+  aoCopiar: (c: Item, texto: string) => void;
+  aoAbrir: (c: Item, modo: Aberta["modo"]) => void;
+  aoDesfazer: (c: Item) => void;
+  aoApagar: (c: Item) => void;
 };
 
-function Cartao({ conta, hoje, pagaEm, copiado, ocupado, aoCopiar, aoPagar, aoDesfazer }: PropsCartao) {
-  const codigo = lerCodigo(conta.codigo, hoje);
-  const vencida = conta.vencimento < hoje;
+function Cartao({ item, hoje, pagaEm, copiado, ocupado, aoCopiar, aoAbrir, aoDesfazer, aoApagar }: PropsCartao) {
+  const codigo = lerCodigo(item.codigo, hoje);
+  const atrasada = item.data !== null && item.data < hoje;
+  const combinada = item.formaPainel !== null && item.formaPainel !== "boleto";
   const diferencas = [
-    codigo.valor !== null && Math.abs(codigo.valor - conta.valor) > 0.009 ? `diz ${reais(codigo.valor)}` : "",
-    codigo.vencimento !== null && codigo.vencimento !== conta.vencimento ? `vence em ${ddmm(codigo.vencimento)}` : "",
+    codigo.valor !== null && Math.abs(codigo.valor - item.valor) > 0.009 ? `diz ${reais(codigo.valor)}` : "",
+    codigo.vencimento !== null && item.data && codigo.vencimento !== item.data ? `vence em ${ddmm(codigo.vencimento)}` : "",
   ].filter(Boolean);
-  const categorias = conta.categorias.map((c) => c.nome);
-  const subtitulo = conta.descricao && conta.descricao !== conta.titulo ? conta.descricao : null;
+  const subtitulo = item.descricao && item.descricao !== item.titulo ? item.descricao : null;
+  const quando = item.data
+    ? `${combinada ? (atrasada ? "Era para" : "Pagar") : atrasada ? "Venceu" : "Vence"} ${rotuloData(item.data)}`
+    : "A programar";
+  // cheque e dinheiro não têm o que copiar
+  const semCodigoPrevisto = item.formaPainel === "cheque" || item.formaPainel === "dinheiro";
 
   if (pagaEm)
     return (
       <li className="p-cartao flex items-center justify-between gap-3 p-4">
         <div className="min-w-0">
-          <p className="truncate font-semibold">{conta.titulo}</p>
+          <p className="truncate font-semibold">{item.titulo}</p>
           <p className="text-sm text-[var(--color-verde-escuro)]">
-            Pago em {ddmm(pagaEm)} · {reais(conta.valor)}
+            Pago em {ddmm(pagaEm)} · {reais(item.valor)}
           </p>
         </div>
-        <button type="button" className="p-btn p-btn-fantasma p-btn-sm" onClick={() => aoDesfazer(conta)} disabled={ocupado}>
+        <button type="button" className="p-btn p-btn-fantasma p-btn-sm" onClick={() => aoDesfazer(item)} disabled={ocupado}>
           Desfazer
         </button>
       </li>
@@ -291,38 +564,51 @@ function Cartao({ conta, hoje, pagaEm, copiado, ocupado, aoCopiar, aoPagar, aoDe
     <li className="p-cartao p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="font-semibold leading-snug">{conta.titulo}</p>
+          <p className="font-semibold leading-snug">{item.titulo}</p>
           {subtitulo ? <p className="mt-0.5 text-sm text-cafe">{subtitulo}</p> : null}
         </div>
-        <p
-          className={`shrink-0 text-lg font-semibold tabular-nums ${vencida ? "text-[var(--p-vermelho)]" : ""}`}
-        >
-          {reais(conta.valor)}
+        <p className={`shrink-0 text-lg font-semibold tabular-nums ${atrasada ? "text-[var(--p-vermelho)]" : ""}`}>
+          {reais(item.valor)}
         </p>
       </div>
 
       <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-cafe">
-        <span className={vencida ? "font-semibold text-[var(--p-vermelho)]" : ""}>
-          {vencida ? "Venceu" : "Vence"} {rotuloData(conta.vencimento)}
-        </span>
-        {conta.forma ? <span className="p-selo">{conta.forma}</span> : null}
-        {conta.nota ? <span className="p-selo">Nota {conta.nota}</span> : <span className="p-selo">Sem nota</span>}
+        <span className={atrasada ? "font-semibold text-[var(--p-vermelho)]" : ""}>{quando}</span>
+        {item.forma ? <span className="p-selo">{item.forma}</span> : null}
+        {item.nota ? (
+          <span className="p-selo">Nota {item.nota}</span>
+        ) : item.aguardandoNota ? (
+          <span className="p-selo p-selo-ambar">Aguardando nota</span>
+        ) : (
+          <span className="p-selo">Sem nota</span>
+        )}
       </p>
-      {categorias.length ? (
+      {item.categorias.length ? (
         <p className="mt-1 text-xs text-cafe">
-          {categorias[0]}
-          {categorias.length > 1 ? ` e mais ${categorias.length - 1}` : ""}
+          {item.categorias[0]}
+          {item.categorias.length > 1 ? ` e mais ${item.categorias.length - 1}` : ""}
+          {item.lancadaPor ? ` · lançada no painel por ${item.lancadaPor}` : ""}
+        </p>
+      ) : null}
+
+      {item.pagaAqui ? (
+        <p className="p-aviso p-aviso-alerta mt-3">
+          Paga pelo painel em {ddmm(item.pagaAqui)}. Falta a baixa na Takeat: toque em Paguei.
         </p>
       ) : null}
 
       {codigo.tipo === "nenhum" ? (
-        <p className="mt-3 text-sm text-cafe">
-          Sem código para copiar. Quem lançou precisa colar a chave Pix ou o código do boleto em “Linha digitável”, na
-          Takeat.
-        </p>
+        semCodigoPrevisto ? null : (
+          <p className="mt-3 text-sm text-cafe">
+            {item.takeatId !== null ? "Veio sem código para pagar." : "Sem chave Pix."}
+          </p>
+        )
       ) : (
         <div className="mt-3 rounded-[var(--p-raio-sm)] bg-creme px-3 py-2">
-          <p className="text-xs font-semibold text-cafe">{ROTULO_CODIGO[codigo.tipo]}</p>
+          <p className="text-xs font-semibold text-cafe">
+            {ROTULO_CODIGO[codigo.tipo]}
+            {item.codigoAqui ? " · colado no painel" : ""}
+          </p>
           <p className="mt-0.5 break-all font-mono text-sm">{codigo.copiar}</p>
         </div>
       )}
@@ -334,19 +620,39 @@ function Cartao({ conta, hoje, pagaEm, copiado, ocupado, aoCopiar, aoPagar, aoDe
       ) : null}
 
       <div className="mt-3 grid grid-cols-2 gap-2">
+        {codigo.tipo !== "nenhum" ? (
+          <button type="button" className="p-btn p-btn-primario" onClick={() => aoCopiar(item, codigo.copiar)}>
+            {copiado ? "Copiado ✓" : codigo.tipo === "pix" || codigo.tipo === "chave" ? "Copiar Pix" : "Copiar código"}
+          </button>
+        ) : item.takeatId !== null ? (
+          <button type="button" className="p-btn p-btn-secundario" onClick={() => aoAbrir(item, "colar")} disabled={ocupado}>
+            Colar código
+          </button>
+        ) : null}
         <button
           type="button"
-          className="p-btn p-btn-primario"
-          disabled={codigo.tipo === "nenhum"}
-          onClick={() => aoCopiar(conta, codigo.copiar)}
+          className={`p-btn p-btn-secundario ${codigo.tipo === "nenhum" && item.takeatId === null ? "col-span-2" : ""}`}
+          onClick={() => aoAbrir(item, "pagar")}
+          disabled={ocupado}
         >
-          {copiado ? "Copiado ✓" : codigo.tipo === "pix" || codigo.tipo === "chave" ? "Copiar Pix" : "Copiar código"}
-        </button>
-        <button type="button" className="p-btn p-btn-secundario" onClick={() => aoPagar(conta)} disabled={ocupado}>
           Paguei
         </button>
       </div>
       {copiado ? <p className="mt-2 text-sm text-cafe">Agora abra o app do banco e cole.</p> : null}
+      {item.codigoAqui || item.painelId ? (
+        <div className="mt-2 flex justify-end gap-1">
+          {item.codigoAqui ? (
+            <button type="button" className="p-btn p-btn-fantasma p-btn-sm" onClick={() => aoAbrir(item, "colar")} disabled={ocupado}>
+              Trocar o código
+            </button>
+          ) : null}
+          {item.painelId ? (
+            <button type="button" className="p-btn p-btn-fantasma p-btn-sm" onClick={() => aoApagar(item)} disabled={ocupado}>
+              Apagar
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </li>
   );
 }

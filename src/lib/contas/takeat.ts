@@ -1,7 +1,7 @@
-// Contas a pagar lidas da Takeat. A Takeat é o único cadastro: o painel só
-// lê e, no "Paguei", dá a baixa (PATCH). A API não cria lançamento, então
-// conta nova continua sendo lançada lá (nota pelo Manifesto, o resto como
-// lançamento avulso, com a chave Pix ou o código do boleto em "Linha digitável").
+// Contas a pagar lidas da Takeat: o painel lê e, no "Paguei", dá a baixa
+// (PATCH). A API não cria lançamento: nota entra lá pelo Manifesto e o que
+// não tem nota é lançado no painel (lib/contas/tipos.ts) e sobe à mão na
+// sessão da semana.
 
 import "server-only";
 import { takeatGet, takeatPatch } from "@/lib/takeat/cliente";
@@ -180,6 +180,22 @@ export function lerOpcoes(): Promise<{ contas: Opcao[]; formas: Opcao[] }> {
   }));
   opcoes = { quando: Date.now(), valor };
   valor.catch(() => (opcoes = null));
+  return valor;
+}
+
+// O plano de contas (centros de custo, "Insumos: Carnes") quase nunca muda.
+let centros: { quando: number; valor: Promise<Opcao[]> } | null = null;
+
+/** Centros de custo da Takeat, para a conta lançada no painel usar a mesma categoria. */
+export function lerCentros(): Promise<Opcao[]> {
+  if (centros && Date.now() - centros.quando < 6 * 3_600_000) return centros.valor;
+  const valor = takeatGet<unknown>("/v1/financial/cost-centers").then((corpo) =>
+    lista<{ id: number; name: string }>(corpo, ["data", "items", "cost_centers"])
+      .map((x) => ({ id: x.id, nome: x.name.trim() }))
+      .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")),
+  );
+  centros = { quando: Date.now(), valor };
+  valor.catch(() => (centros = null));
   return valor;
 }
 

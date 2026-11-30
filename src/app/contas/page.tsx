@@ -1,5 +1,5 @@
-// Contas a pagar, lidas da Takeat. Duas abas pelo endereço:
-// - A pagar (padrão): vencidas, hoje e próximos dias, com "Copiar código" e "Paguei";
+// Contas a pagar: as da Takeat e as lançadas no painel (Nova conta). Duas abas pelo endereço:
+// - A pagar (padrão): vencidas, hoje, próximos dias e a programar, com "Copiar código" e "Paguei";
 // - Por mês (?ver=mes&mes=AAAA-MM): quanto vai para cada categoria no mês,
 //   pago e a pagar, e as compras sem nota fiscal.
 
@@ -9,7 +9,10 @@ import { exigir } from "@/lib/acessos/sessao";
 import { hoje, somarDias } from "@/lib/posts/tipos";
 import { reais } from "@/lib/caixinha/tipos";
 import { DIAS_ATRAS, lerAbertas, lerMes, lerOpcoes, type Conta } from "@/lib/contas/takeat";
+import { lerPainel } from "@/lib/contas/painel";
+import { montarItens, paraSubir, sugerirNotas, type Painel } from "@/lib/contas/tipos";
 import { mensagemDe } from "@/lib/takeat/cliente";
+import Icone from "@/components/painel/Icone";
 import Lista from "./Lista";
 
 export const maxDuration = 60;
@@ -24,7 +27,7 @@ const nomeMes = (mes: string) => {
   const [a, m] = mes.split("-").map(Number);
   return new Date(Date.UTC(a, m - 1, 15)).toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
 };
-const soma = (contas: Conta[]) => contas.reduce((s, c) => s + c.valor, 0);
+const soma = (contas: { valor: number }[]) => contas.reduce((s, c) => s + c.valor, 0);
 
 export default async function Contas({ searchParams }: PageProps<"/contas">) {
   // o layout já barra, mas o Next pode pedir só a página sem rodar o layout
@@ -38,7 +41,13 @@ export default async function Contas({ searchParams }: PageProps<"/contas">) {
     <div className="mx-auto max-w-5xl px-4 py-8 sm:py-10">
       <Cabecalho
         titulo="Contas a pagar"
-        descricao="O que está lançado na Takeat. Conta que não aparece aqui ainda não foi lançada: lance antes de pagar."
+        descricao="As notas vêm da Takeat; o que não tem nota é lançado aqui. Conta que não aparece ainda não foi lançada: lance antes de pagar."
+        acoes={
+          <Link href="/contas/nova" className="p-btn p-btn-primario">
+            <Icone nome="mais" className="h-4 w-4" />
+            Nova conta
+          </Link>
+        }
       />
       <nav className="p-abas mt-6" aria-label="Visões">
         <Link href="/contas" className="p-aba" aria-current={porMes ? undefined : "page"}>
@@ -65,19 +74,42 @@ async function APagar({ dia }: { dia: string }) {
     );
   }
   const [{ contas, antigas }, opcoes] = dados;
-  const vencidas = contas.filter((c) => c.vencimento < dia);
-  const deHoje = contas.filter((c) => c.vencimento === dia);
-  const semana = contas.filter((c) => c.vencimento > dia && c.vencimento <= somarDias(dia, 7));
-  const mes30 = contas.filter((c) => c.vencimento >= dia && c.vencimento <= somarDias(dia, 30));
+  // sem a loja do painel, a lista da Takeat ainda serve, mas avisando que falta parte
+  let painel: Painel = { contas: [], codigos: {}, chaves: {} };
+  let semPainel = false;
+  try {
+    painel = await lerPainel();
+  } catch (erro) {
+    console.error("contas: falha ao ler as contas do painel", erro);
+    semPainel = true;
+  }
+  const itens = montarItens(contas, painel);
+  const subir = paraSubir(painel);
+  const vencidas = itens.filter((c) => c.data !== null && c.data < dia);
+  const deHoje = itens.filter((c) => c.data === dia);
+  const semana = itens.filter((c) => c.data !== null && c.data > dia && c.data <= somarDias(dia, 7));
+  const aProgramar = itens.filter((c) => c.data === null);
 
   return (
     <>
+      {semPainel ? (
+        <p role="alert" className="p-aviso p-aviso-erro mt-6">
+          Não consegui ler as contas lançadas no painel. A lista abaixo tem só as da Takeat.
+        </p>
+      ) : null}
       <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Kpi rotulo="Vencidas" valor={soma(vencidas)} n={vencidas.length} alerta={vencidas.length > 0} />
         <Kpi rotulo="Hoje" valor={soma(deHoje)} n={deHoje.length} />
         <Kpi rotulo="Próximos 7 dias" valor={soma(semana)} n={semana.length} />
-        <Kpi rotulo="Até 30 dias" valor={soma(mes30)} n={mes30.length} />
+        <Kpi rotulo="A programar" valor={soma(aProgramar)} n={aProgramar.length} />
       </div>
+
+      {subir.length ? (
+        <p className="mt-3 text-sm text-cafe">
+          {subir.length} {subir.length === 1 ? "conta paga" : "contas pagas"} pelo painel ({reais(soma(subir))})
+          esperando a sessão da semana para subir para a Takeat.
+        </p>
+      ) : null}
 
       {antigas.quantas ? (
         <p className="p-aviso p-aviso-alerta mt-4">
@@ -87,7 +119,13 @@ async function APagar({ dia }: { dia: string }) {
         </p>
       ) : null}
 
-      <Lista contas={contas} bancos={opcoes.contas} formas={opcoes.formas} hoje={dia} />
+      <Lista
+        itens={itens}
+        sugestoes={sugerirNotas(contas, painel)}
+        bancos={opcoes.contas}
+        formas={opcoes.formas}
+        hoje={dia}
+      />
     </>
   );
 }
@@ -167,7 +205,8 @@ async function PorMes({ mes, dia }: { mes: string; dia: string }) {
         <Kpi rotulo="Vencidas sem baixa" valor={soma(vencidas)} n={vencidas.length} alerta={vencidas.length > 0} />
       </div>
       <p className="mt-3 text-sm text-cafe">
-        Pelo vencimento, como a Takeat. Só entra o que foi lançado lá: compra paga sem lançamento não aparece.
+        Pelo vencimento, como a Takeat. Só entra o que foi lançado lá: compra paga sem lançamento não aparece, e as contas
+        lançadas no painel entram depois da sessão da semana.
       </p>
 
       {tabela.length ? (
