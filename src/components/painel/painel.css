@@ -54,6 +54,8 @@ html:has(.painel) {
        secundário: ações de apoio; fantasma: links de ação dentro de cartões;
        perigo: excluir/remover, sempre com confirmação.
    - .p-campo: input, select e textarea. .p-rotulo: o texto acima do campo.
+       No celular todo campo fica com 16 px ou mais, mesmo com text-sm
+       (regra no fim do arquivo): é o que impede o zoom do iPhone.
    - .p-cartao: bloco branco. .p-cartao-titulo: título dentro dele.
    - .p-aviso + -info | -alerta | -erro | -ok: mensagens na página.
    - .p-tabela: tabelas de valores (números à direita, tabulares).
@@ -707,7 +709,21 @@ html:has(.painel) {
   }
   .p-campo {
     min-height: 2.75rem;
-    font-size: 1rem;
+  }
+  /* Nenhum campo de digitar fica abaixo de 16 px no celular (01/12/2026).
+     Com menos, o iPhone amplia a tela ao tocar no campo e não volta
+     sozinho; com a tela ampliada, a barra de atalhos de baixo, a de cima e
+     a de salvar passam a correr junto quando se rola a página. Antes só o
+     .p-campo tinha 16 px, e um text-sm no próprio campo passava por cima
+     (descrição, unidade e acompanhamentos nos editores do cardápio).
+     - campo sem tamanho próprio: no mínimo 16 px (maior, se herdar maior);
+     - campo com text-xs ou text-sm: dentro dele essas variáveis valem 16 px,
+       então a utilidade da tela dá 16 px; text-lg, text-2xl... continuam.
+     Tamanho arbitrário (text-[14px]) escapa desta regra: não usar em campo. */
+  .painel :is(input, select, textarea) {
+    --text-xs: 1rem;
+    --text-sm: 1rem;
+    font-size: max(1rem, 1em);
   }
   /* a linha da caixa de marcar inteira é o alvo do dedo */
   .painel label:has(> input[type="checkbox"]:not(.p-chave)),
