@@ -2,6 +2,8 @@
 
 // Os botões de pagar uma pessoa pelo Pix: a chave cadastrada e, depois de
 // fechado, o "Pix copia e cola" já com o valor dela (lib/caixinha/pix).
+// O mesmo código também sai em QR Code, para quem paga pelo painel no
+// computador e lê com a câmera do app do banco no celular.
 
 import { useState } from "react";
 import { copiarTexto } from "@/lib/copiar";
@@ -23,6 +25,13 @@ export default function BotoesPix({
   nova: string | null;
 }) {
   const [copiado, setCopiado] = useState<"chave" | "codigo" | null>(null);
+  const [qr, setQr] = useState<string | null>(null);
+
+  async function alternarQr() {
+    if (qr || !codigo) return setQr(null);
+    const QRCode = (await import("qrcode")).default;
+    setQr(await QRCode.toString(codigo, { type: "svg", margin: 1, errorCorrectionLevel: "M" }));
+  }
 
   async function copiar(qual: "chave" | "codigo", texto: string) {
     if (!(await copiarTexto(texto))) return;
@@ -46,6 +55,20 @@ export default function BotoesPix({
           </button>
         ) : null}
       </div>
+      {codigo ? (
+        <button type="button" onClick={alternarQr} className="mt-1.5 text-xs text-cafe underline underline-offset-2">
+          {qr ? "Esconder QR Code" : "Mostrar QR Code"}
+        </button>
+      ) : null}
+      {qr ? (
+        <div className="mt-2">
+          {/* SVG gerado pela biblioteca qrcode a partir do código Pix. */}
+          <div className="w-48 max-w-full bg-white p-2" dangerouslySetInnerHTML={{ __html: qr }} />
+          <p className="mt-1.5 text-xs text-cafe">
+            No app do banco, escolha pagar com QR Code e aponte a câmera. Confira o nome antes de pagar.
+          </p>
+        </div>
+      ) : null}
       {copiado === "codigo" ? (
         <p className="mt-1.5 text-xs text-cafe" role="status">
           No app do banco, use Pix copia e cola e cole. Confira o nome antes de pagar.
