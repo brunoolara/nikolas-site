@@ -4,7 +4,8 @@
 // Duas formas de ler:
 // - comandasAoVivo(): ontem e hoje, guardadas por 2 minutos num arquivo que
 //   todos os celulares abertos compartilham. Na pausa da madrugada não
-//   consulta a Takeat (mostra a última leitura).
+//   consulta a Takeat (mostra a última leitura). Quando o webhook da Takeat
+//   avisa de mudança no delivery, relê antes dos 2 min.
 // - comandasDoPeriodo(): qualquer período, em fatias de 3 dias numa grade
 //   fixa. Fatia antiga fica guardada para sempre; a que tem hoje vale 2 min.
 //
@@ -189,11 +190,29 @@ export function atualizaAgora(agora = new Date()): boolean {
 // está vazia (servidor novo) e a Takeat falha ou está na pausa da madrugada.
 let memoria: AoVivo | null = null;
 
-/** Comandas das últimas 30 h, no máximo a cada 2 min. */
+// O webhook da Takeat anota aqui a hora do último evento de delivery, num
+// arquivo de poucos bytes. Leitura mais velha que o evento é refeita sem
+// esperar os 2 min, mas só depois de 30 s de idade: a Takeat aceita 10
+// consultas por minuto, somando tudo, e cada instância do servidor tem a sua.
+const caminhoEvento = `${PASTA}/ultimo-evento.json`;
+const IDADE_MINIMA_EVENTO = 30_000;
+
+/** Anota que a Takeat avisou de mudança num pedido de delivery. */
+export async function anotarEvento(em = new Date()): Promise<void> {
+  await gravarJson(caminhoEvento, { em: em.toISOString() });
+}
+
+async function eventoDepoisDe(em: string): Promise<boolean> {
+  const evento = await lerJson<{ em: string }>(caminhoEvento);
+  return Boolean(evento && evento.em > em);
+}
+
+/** Comandas das últimas 30 h, no máximo a cada 2 min (antes, se a Takeat avisou de mudança). */
 export async function comandasAoVivo(forcar = false): Promise<AoVivo> {
   const caminho = `${PASTA}/ao-vivo.json`;
   const idade = memoria ? Date.now() - new Date(memoria.em).getTime() : Infinity;
-  if (memoria && idade < VALIDADE_AO_VIVO && !memoria.erro) return memoria;
+  if (memoria && idade < VALIDADE_AO_VIVO && !memoria.erro)
+    if (idade < IDADE_MINIMA_EVENTO || !(await eventoDepoisDe(memoria.em))) return memoria;
   if (!forcar && !atualizaAgora()) {
     const guardado = memoria ?? (await lerJson<AoVivo>(caminho));
     if (guardado) return { ...guardado, foraDoHorario: true };
