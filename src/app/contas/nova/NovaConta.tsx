@@ -26,6 +26,13 @@ function lerValor(texto: string): number {
   return Number(t.replace(/\./g, ""));
 }
 
+/** O campo de valor sempre em reais, como no app do banco: os números entram
+ * pelos centavos ("1" → "0,01", "128460" → "1.284,60"). Vazio mostra o 0,00. */
+function mascarar(texto: string): string {
+  const digitos = texto.replace(/\D/g, "").replace(/^0+/, "").slice(0, 11);
+  return digitos ? comoTexto(Number(digitos) / 100) : "";
+}
+
 /** Centros "Grupo: Sub" agrupados pelo grupo, para o select. */
 function porGrupo(centros: Opcao[]) {
   const grupos = new Map<string, Opcao[]>();
@@ -257,19 +264,28 @@ export default function NovaConta({ centros, fornecedores, chaves, hoje }: Props
           <label htmlFor="valor" className="p-rotulo">
             Valor
           </label>
-          <input
-            id="valor"
-            className="p-campo mt-1 tabular-nums"
-            inputMode="decimal"
-            placeholder="0,00"
-            value={valor}
-            onChange={(e) => setValor(e.target.value)}
-            onBlur={() => {
-              const n = lerValor(valor);
-              if (Number.isFinite(n) && n > 0) setValor(comoTexto(n));
-            }}
-            required
-          />
+          <div className="relative mt-1">
+            <span aria-hidden className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-cafe">
+              R$
+            </span>
+            <input
+              id="valor"
+              className="p-campo pl-10 tabular-nums"
+              inputMode="numeric"
+              placeholder="0,00"
+              autoComplete="off"
+              value={valor}
+              onChange={(e) => setValor(mascarar(e.target.value))}
+              onPaste={(e) => {
+                // valor colado com vírgula ("1284,6") é lido como valor, não como centavos
+                const n = lerValor(e.clipboardData.getData("text"));
+                if (!Number.isFinite(n) || n <= 0) return;
+                e.preventDefault();
+                setValor(comoTexto(n));
+              }}
+              required
+            />
+          </div>
         </div>
         {ehBoleto ? (
           <div>
