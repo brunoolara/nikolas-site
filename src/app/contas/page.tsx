@@ -69,9 +69,10 @@ export default async function Contas({ searchParams }: PageProps<"/contas">) {
           </Link>
         </nav>
       ) : null}
-      {busca.lancada === "1" && !porMes ? (
+      {(busca.lancada === "1" || busca.editada === "1") && !porMes ? (
         <p role="status" className="p-aviso p-aviso-ok mt-6">
-          Conta lançada.{gestor ? "" : " Aqui aparecem só as que vencem hoje e nos próximos 7 dias."}
+          {busca.editada === "1" ? "Conta alterada." : "Conta lançada."}
+          {gestor ? "" : " Aqui aparecem só as que vencem hoje e nos próximos 7 dias."}
         </p>
       ) : null}
       {porMes ? <PorMes mes={mes} dia={dia} /> : <APagar dia={dia} gestor={gestor} usuario={sessao.usuario} />}

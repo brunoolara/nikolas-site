@@ -2,18 +2,26 @@
 
 // O formulário da conta nova, pensado para o celular: o código colado já
 // preenche valor e vencimento (boleto), a chave Pix fica guardada por
-// fornecedor e a categoria é a do plano da Takeat.
+// fornecedor e a categoria é a do plano da Takeat. Com `conta`, é o mesmo
+// formulário para corrigir uma conta já lançada (enquanto está em aberto).
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { Opcao } from "@/lib/contas/takeat";
-import { chaveFornecedor, FORMAS, ROTULO_FORMA, type Forma } from "@/lib/contas/tipos";
+import { chaveFornecedor, FORMAS, ROTULO_FORMA, type ContaPainel, type Forma } from "@/lib/contas/tipos";
 import { lerCodigo, ROTULO_CODIGO } from "@/lib/contas/codigo";
 import { reais } from "@/lib/caixinha/tipos";
-import { acaoNovaConta } from "../acoes";
+import { acaoEditarConta, acaoNovaConta } from "../acoes";
 import LerDaFoto from "../LerDaFoto";
 
-type Props = { centros: Opcao[]; fornecedores: string[]; chaves: Record<string, string>; hoje: string };
+type Props = {
+  centros: Opcao[];
+  fornecedores: string[];
+  chaves: Record<string, string>;
+  hoje: string;
+  /** Conta lançada que está sendo corrigida. */
+  conta?: ContaPainel;
+};
 
 const ddmm = (data: string) => `${data.slice(8, 10)}/${data.slice(5, 7)}`;
 const comoTexto = (v: number) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -43,24 +51,27 @@ function porGrupo(centros: Opcao[]) {
   return [...grupos];
 }
 
-export default function NovaConta({ centros, fornecedores, chaves, hoje }: Props) {
+export default function NovaConta({ centros, fornecedores, chaves, hoje, conta }: Props) {
   const router = useRouter();
-  const [comNota, setComNota] = useState<boolean | null>(null);
-  const [forma, setForma] = useState<Forma | null>(null);
-  const [codigo, setCodigo] = useState("");
+  const [comNota, setComNota] = useState<boolean | null>(conta?.comNota ?? null);
+  const [forma, setForma] = useState<Forma | null>(conta?.forma ?? null);
+  const [codigo, setCodigo] = useState(conta?.codigo ?? "");
   const [chaveGuardada, setChaveGuardada] = useState(false);
-  const [fornecedor, setFornecedor] = useState("");
-  const [guardarChave, setGuardarChave] = useState(true);
-  const [centroId, setCentroId] = useState(0);
-  const [valor, setValor] = useState("");
-  const [data, setData] = useState("");
-  const [programar, setProgramar] = useState(true);
-  const [descricao, setDescricao] = useState("");
+  const [fornecedor, setFornecedor] = useState(conta?.fornecedor ?? "");
+  // na edição, só guarda a chave se a pessoa marcar (a do fornecedor pode ser outra)
+  const [guardarChave, setGuardarChave] = useState(!conta);
+  const [centroId, setCentroId] = useState(conta?.centroId ?? 0);
+  const [valor, setValor] = useState(conta ? comoTexto(conta.valor) : "");
+  const [data, setData] = useState(conta?.data ?? "");
+  const [programar, setProgramar] = useState(conta ? conta.data === null : true);
+  const [compensa, setCompensa] = useState(conta?.compensa ?? "");
+  const [descricao, setDescricao] = useState(conta?.descricao ?? "");
   const [erro, setErro] = useState("");
   const [ocupado, iniciar] = useTransition();
 
   const lido = lerCodigo(codigo, hoje);
   const ehBoleto = forma === "boleto";
+  const ehCheque = forma === "cheque";
   const temCodigo = forma === "boleto" || forma === "pix";
 
   function mudarCodigo(texto: string) {
@@ -107,22 +118,29 @@ export default function NovaConta({ centros, fornecedores, chaves, hoje }: Props
     const numero = lerValor(valor);
     if (!Number.isFinite(numero) || numero <= 0) return setErro("Confira o valor.");
     if (!centroId) return setErro("Escolha a categoria.");
-    const dia = ehBoleto || !programar ? data : null;
-    if (dia === "") return setErro(ehBoleto ? "Escolha o vencimento." : "Escolha o dia combinado.");
+    const dia = ehBoleto || ehCheque || !programar ? data : null;
+    if (dia === "")
+      return setErro(
+        ehBoleto ? "Escolha o vencimento." : ehCheque ? "Escolha a data de entrega do cheque." : "Escolha o dia combinado.",
+      );
+    if (ehCheque && (!compensa || compensa < data))
+      return setErro("Escolha a data de compensação do cheque (do dia da entrega em diante).");
+    const dados = {
+      comNota,
+      forma,
+      codigo: temCodigo ? codigo : "",
+      fornecedor,
+      guardarChave,
+      centroId,
+      valor: numero,
+      data: dia,
+      compensa: ehCheque ? compensa : null,
+      descricao,
+    };
     iniciar(async () => {
-      const r = await acaoNovaConta({
-        comNota,
-        forma,
-        codigo: temCodigo ? codigo : "",
-        fornecedor,
-        guardarChave,
-        centroId,
-        valor: numero,
-        data: dia,
-        descricao,
-      });
+      const r = conta ? await acaoEditarConta(conta.id, dados) : await acaoNovaConta(dados);
       if (!r.ok) return setErro(r.mensagem);
-      router.push("/contas?lancada=1");
+      router.push(conta ? "/contas?editada=1" : "/contas?lancada=1");
     });
   }
 
@@ -297,7 +315,40 @@ export default function NovaConta({ centros, fornecedores, chaves, hoje }: Props
         ) : null}
       </div>
 
-      {forma && !ehBoleto ? (
+      {ehCheque ? (
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="entrega" className="p-rotulo">
+              Entrega ao fornecedor
+            </label>
+            <input
+              id="entrega"
+              type="date"
+              className="p-campo mt-1"
+              value={data}
+              onChange={(e) => setData(e.target.value)}
+              required
+            />
+          </div>
+          <div>
+            <label htmlFor="compensa" className="p-rotulo">
+              Compensação
+            </label>
+            <input
+              id="compensa"
+              type="date"
+              className="p-campo mt-1"
+              value={compensa}
+              min={data || undefined}
+              onChange={(e) => setCompensa(e.target.value)}
+              required
+            />
+          </div>
+          <span className="p-ajuda col-span-2">
+            Entrega: o dia em que o cheque vai para o fornecedor. Compensação: o “bom para”, quando o dinheiro sai da conta.
+          </span>
+        </div>
+      ) : forma && !ehBoleto ? (
         <fieldset>
           <legend className="p-rotulo">Quando pagar</legend>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -346,7 +397,7 @@ export default function NovaConta({ centros, fornecedores, chaves, hoje }: Props
       <div className="p-acoes-fixas">
         <div className="mx-auto flex max-w-xl px-4 py-3">
           <button type="submit" className="p-btn p-btn-primario w-full" disabled={ocupado}>
-            {ocupado ? "Salvando…" : "Salvar conta"}
+            {ocupado ? "Salvando…" : conta ? "Salvar alterações" : "Salvar conta"}
           </button>
         </div>
       </div>

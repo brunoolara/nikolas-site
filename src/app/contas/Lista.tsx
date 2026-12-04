@@ -9,8 +9,10 @@
 // Depois de pagar, a conta sai da lista e fica em "Pagas agora", com
 // "Desfazer", até a tela ser recarregada. No topo, as notas que chegaram na
 // Takeat com o valor de um boleto lançado aqui "com nota": é o mesmo?
+// Conta lançada no painel tem "Editar" para todos (gestor e funcionário).
 
 import { useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import type { Opcao } from "@/lib/contas/takeat";
 import { FORMAS, ROTULO_FORMA, type Forma, type Item, type Sugestao } from "@/lib/contas/tipos";
 import { lerCodigo, ROTULO_CODIGO, type TipoCodigo } from "@/lib/contas/codigo";
@@ -408,7 +410,7 @@ function FormPagueiPainel(props: {
               type="date"
               name="bompara"
               className="p-campo mt-1"
-              defaultValue={item.data && item.data > hoje ? item.data : hoje}
+              defaultValue={item.compensa ?? (item.data && item.data > hoje ? item.data : hoje)}
               min={somarDias(hoje, -60)}
               required
             />
@@ -453,7 +455,8 @@ function FormPagueiPainel(props: {
           type="date"
           name="dia"
           className="p-campo mt-1 w-full"
-          defaultValue={hoje}
+          // cheque lançado com dia de entrega que já passou: esse é o dia
+          defaultValue={item.compensa && item.data && item.data <= hoje ? item.data : hoje}
           max={hoje}
           min={somarDias(hoje, -60)}
           required
@@ -563,9 +566,11 @@ function Cartao(props: PropsCartao) {
     codigo.vencimento !== null && item.data && codigo.vencimento !== item.data ? `vence em ${ddmm(codigo.vencimento)}` : "",
   ].filter(Boolean);
   const subtitulo = item.descricao && item.descricao !== item.titulo ? item.descricao : null;
-  const quando = item.data
-    ? `${combinada ? (atrasada ? "Era para" : "Pagar") : atrasada ? "Venceu" : "Vence"} ${rotuloData(item.data)}`
-    : "A programar";
+  const quando = !item.data
+    ? "A programar"
+    : item.compensa
+      ? `${atrasada ? "Era para entregar" : "Entregar"} ${rotuloData(item.data)} · compensa ${ddmm(item.compensa)}`
+      : `${combinada ? (atrasada ? "Era para" : "Pagar") : atrasada ? "Venceu" : "Vence"} ${rotuloData(item.data)}`;
   // funcionário apaga só o que ele mesmo lançou (o servidor confere)
   const podeApagar = item.painelId !== null && (gestor || item.lancadaPorUsuario === usuario);
   const botaoCodigo =
@@ -671,8 +676,13 @@ function Cartao(props: PropsCartao) {
         <div className="mt-3 grid">{botaoCodigo}</div>
       ) : null}
       {copiado ? <p className="mt-2 text-sm text-cafe">Agora abra o app do banco e cole.</p> : null}
-      {item.codigoAqui || podeApagar ? (
+      {item.codigoAqui || item.painelId !== null ? (
         <div className="mt-2 flex justify-end gap-1">
+          {item.painelId !== null ? (
+            <Link href={`/contas/nova?editar=${item.painelId}`} className="p-btn p-btn-fantasma p-btn-sm">
+              Editar
+            </Link>
+          ) : null}
           {item.codigoAqui ? (
             <button type="button" className="p-btn p-btn-fantasma p-btn-sm" onClick={() => aoAbrir(item, "colar")} disabled={ocupado}>
               Trocar o código

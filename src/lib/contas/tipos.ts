@@ -41,8 +41,10 @@ export type ContaPainel = {
   forma: Forma;
   /** Código do boleto, Pix copia e cola ou chave Pix. */
   codigo: string;
-  /** Boleto: o vencimento. Pix, cheque e dinheiro: o dia combinado; null = a programar. */
+  /** Boleto: o vencimento. Pix e dinheiro: o dia combinado. Cheque: o dia de entregar ao fornecedor. null = a programar. */
   data: string | null;
+  /** Cheque: o dia em que compensa (bom para). Contas lançadas antes de 04/12/2026 não têm. */
+  compensa?: string | null;
   /** Compra com nota: espera a nota entrar na Takeat e se liga a ela. */
   comNota: boolean;
   /** A nota da Takeat a que esta conta foi ligada. */
@@ -74,8 +76,10 @@ export type Item = {
   titulo: string;
   descricao: string;
   valor: number;
-  /** Vencimento ou dia combinado; null = a programar. */
+  /** Vencimento, dia combinado ou, no cheque, dia de entregar; null = a programar. */
   data: string | null;
+  /** Cheque lançado aqui: o dia em que compensa. */
+  compensa: string | null;
   /** Nome da forma ("Boleto", "PIX"...). */
   forma: string | null;
   /** Forma da conta do painel. */
@@ -132,6 +136,7 @@ export function montarItens(takeat: Conta[], painel: Painel): Item[] {
       descricao: c.descricao,
       valor: c.valor,
       data: c.vencimento,
+      compensa: null,
       forma: c.forma,
       formaPainel: null,
       formaId: c.formaId,
@@ -155,6 +160,7 @@ export function montarItens(takeat: Conta[], painel: Painel): Item[] {
       descricao: c.descricao,
       valor: c.valor,
       data: c.data,
+      compensa: c.compensa ?? null,
       forma: ROTULO_FORMA[c.forma],
       formaPainel: c.forma,
       formaId: null,

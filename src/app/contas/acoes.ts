@@ -11,7 +11,15 @@ import { DATA, hoje, somarDias } from "@/lib/posts/tipos";
 import { reais } from "@/lib/caixinha/tipos";
 import { darBaixa, lerAbertas, lerCentros } from "@/lib/contas/takeat";
 import { alterarPainel, novoId } from "@/lib/contas/painel";
-import { chaveFornecedor, FORMAS, type Forma, type Pagamento } from "@/lib/contas/tipos";
+import {
+  chaveFornecedor,
+  emAberto,
+  FORMAS,
+  type ContaPainel,
+  type Forma,
+  type Pagamento,
+  type Painel,
+} from "@/lib/contas/tipos";
 import { lerCodigo } from "@/lib/contas/codigo";
 import { ErroTakeat, mensagemDe } from "@/lib/takeat/cliente";
 import { registrar } from "@/lib/registro";
@@ -80,8 +88,10 @@ export type NovaConta = {
   guardarChave: boolean;
   centroId: number;
   valor: number;
-  /** Boleto: vencimento. Os outros: dia combinado ou null (a programar). */
+  /** Boleto: vencimento. Cheque: dia de entregar ao fornecedor. Pix e dinheiro: dia combinado ou null (a programar). */
   data: string | null;
+  /** Cheque: dia em que compensa. */
+  compensa?: string | null;
   descricao: string;
 };
 
@@ -90,48 +100,59 @@ const digitosDe = (codigo: string) => {
   return c.tipo === "boleto" || c.tipo === "consumo" ? c.copiar : null;
 };
 
-export async function acaoNovaConta(d: NovaConta): Promise<Resultado> {
-  const s = await quem();
-  if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+/** O que a conta (nova ou editada) grava no painel, já conferido. */
+type Conferida = {
+  campos: Pick<
+    ContaPainel,
+    "fornecedor" | "descricao" | "centroId" | "categoria" | "valor" | "forma" | "codigo" | "data" | "comNota"
+  >;
+  compensa: string | null;
+  digitos: string | null;
+  guardarChave: boolean;
+};
+
+/** Confere o formulário da Nova conta (ou da edição): devolve a mensagem de erro ou os campos. */
+async function conferir(d: NovaConta): Promise<Conferida | string> {
   const dia = hoje();
   const fornecedor = String(d.fornecedor ?? "").trim().replace(/\s+/g, " ");
   const descricao = String(d.descricao ?? "").trim();
   const forma = d.forma;
   const codigo = forma === "boleto" || forma === "pix" ? String(d.codigo ?? "").trim() : "";
   const valor = Math.round(Number(d.valor) * 100) / 100;
-  if (!FORMAS.includes(forma)) return { ok: false, mensagem: "Escolha a forma de pagamento." };
-  if (!fornecedor || fornecedor.length > 80) return { ok: false, mensagem: "Escreva o fornecedor (até 80 letras)." };
-  if (!Number.isFinite(valor) || valor <= 0 || valor >= 1_000_000) return { ok: false, mensagem: "Confira o valor." };
-  if (codigo.length > 600 || descricao.length > 200) return { ok: false, mensagem: "Texto comprido demais." };
-  if (forma === "boleto" && !codigo) return { ok: false, mensagem: "Cole o código do boleto." };
-  const data = d.data === null && forma !== "boleto" ? null : String(d.data ?? "");
+  if (!FORMAS.includes(forma)) return "Escolha a forma de pagamento.";
+  if (!fornecedor || fornecedor.length > 80) return "Escreva o fornecedor (até 80 letras).";
+  if (!Number.isFinite(valor) || valor <= 0 || valor >= 1_000_000) return "Confira o valor.";
+  if (codigo.length > 600 || descricao.length > 200) return "Texto comprido demais.";
+  if (forma === "boleto" && !codigo) return "Cole o código do boleto.";
+  // boleto tem vencimento e cheque tem entrega e compensação; Pix e dinheiro podem ficar a programar
+  const data = d.data === null && forma !== "boleto" && forma !== "cheque" ? null : String(d.data ?? "");
   if (data !== null && (!DATA.test(data) || data < somarDias(dia, -60) || data > somarDias(dia, 366)))
-    return { ok: false, mensagem: forma === "boleto" ? "Escolha o vencimento." : "Escolha o dia combinado." };
+    return forma === "boleto"
+      ? "Escolha o vencimento."
+      : forma === "cheque"
+        ? "Escolha a data de entrega do cheque ao fornecedor."
+        : "Escolha o dia combinado.";
+  const compensa = forma === "cheque" ? String(d.compensa ?? "") : null;
+  if (compensa !== null && (!DATA.test(compensa) || compensa < data! || compensa > somarDias(data!, 180)))
+    return "Escolha a data de compensação do cheque (do dia da entrega em diante).";
 
   let centros: Awaited<ReturnType<typeof lerCentros>>;
   let takeat: Awaited<ReturnType<typeof lerAbertas>>["contas"];
   try {
     [centros, { contas: takeat }] = await Promise.all([lerCentros(), lerAbertas()]);
   } catch (erro) {
-    return { ok: false, mensagem: mensagemDe(erro) };
+    return mensagemDe(erro);
   }
   const centro = centros.find((c) => c.id === d.centroId);
-  if (!centro) return { ok: false, mensagem: "Escolha a categoria." };
+  if (!centro) return "Escolha a categoria.";
 
   // o mesmo boleto lançado duas vezes vira dois pagamentos
   const digitos = digitosDe(codigo);
   const naTakeat = digitos ? takeat.find((t) => digitosDe(t.codigo) === digitos) : undefined;
-  if (naTakeat)
-    return { ok: false, mensagem: `Este boleto já está lançado na Takeat: ${rotuloDe(naTakeat.titulo, naTakeat.valor)}.` };
+  if (naTakeat) return `Este boleto já está lançado na Takeat: ${rotuloDe(naTakeat.titulo, naTakeat.valor)}.`;
 
-  const erro = await alterarPainel((p) => {
-    const repetida = digitos ? p.contas.find((c) => digitosDe(c.codigo) === digitos) : undefined;
-    if (repetida) return `Este boleto já foi lançado aqui: ${rotuloDe(repetida.fornecedor, repetida.valor)}.`;
-    p.contas.push({
-      id: novoId(),
-      criada: new Date().toISOString(),
-      usuario: s.usuario,
-      nome: s.nome,
+  return {
+    campos: {
       fornecedor,
       descricao,
       centroId: centro.id,
@@ -141,17 +162,92 @@ export async function acaoNovaConta(d: NovaConta): Promise<Resultado> {
       codigo,
       data,
       comNota: Boolean(d.comNota),
+    },
+    compensa,
+    digitos,
+    guardarChave: forma === "pix" && Boolean(d.guardarChave) && lerCodigo(codigo, dia).tipo === "chave",
+  };
+}
+
+/** O mesmo boleto já lançado aqui (fora a própria conta, na edição). */
+function repetidaNoPainel(p: Painel, c: Conferida, fora?: string) {
+  const repetida = c.digitos ? p.contas.find((x) => x.id !== fora && digitosDe(x.codigo) === c.digitos) : undefined;
+  return repetida ? `Este boleto já foi lançado aqui: ${rotuloDe(repetida.fornecedor, repetida.valor)}.` : null;
+}
+
+export async function acaoNovaConta(d: NovaConta): Promise<Resultado> {
+  const s = await quem();
+  if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  const c = await conferir(d);
+  if (typeof c === "string") return { ok: false, mensagem: c };
+  const { campos, compensa } = c;
+
+  const erro = await alterarPainel((p) => {
+    const repetida = repetidaNoPainel(p, c);
+    if (repetida) return repetida;
+    p.contas.push({
+      id: novoId(),
+      criada: new Date().toISOString(),
+      usuario: s.usuario,
+      nome: s.nome,
+      ...campos,
+      ...(compensa ? { compensa } : {}),
       notaTakeat: null,
       naoE: [],
       pagamento: null,
       takeatId: null,
     });
-    if (forma === "pix" && d.guardarChave && lerCodigo(codigo, dia).tipo === "chave")
-      p.chaves[chaveFornecedor(fornecedor)] = codigo;
+    if (c.guardarChave) p.chaves[chaveFornecedor(campos.fornecedor)] = campos.codigo;
   });
   if (erro) return { ok: false, mensagem: erro };
   if (!emTeste())
-    await registrar({ tipo: "conta", usuario: s.usuario, nome: s.nome, onde: `lançou: ${rotuloDe(fornecedor, valor)}` });
+    await registrar({
+      tipo: "conta",
+      usuario: s.usuario,
+      nome: s.nome,
+      onde: `lançou: ${rotuloDe(campos.fornecedor, campos.valor)}`,
+    });
+  revalidatePath("/contas");
+  return { ok: true, mensagem: "" };
+}
+
+/**
+ * Corrigir uma conta lançada no painel enquanto ela está em aberto. Gestor e
+ * funcionário com a área contas (pedido do Bruno em 04/12/2026); o registro
+ * guarda quem mudou o quê, e o valor de antes.
+ */
+export async function acaoEditarConta(id: string, d: NovaConta): Promise<Resultado> {
+  const s = await quem();
+  if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  const c = await conferir(d);
+  if (typeof c === "string") return { ok: false, mensagem: c };
+  const { campos, compensa } = c;
+
+  let onde = "";
+  const erro = await alterarPainel((p) => {
+    const conta = p.contas.find((x) => x.id === id);
+    if (!conta) return "Esta conta não existe mais. Recarregue a tela.";
+    if (!emAberto(conta)) return "Conta paga ou ligada a uma nota não se edita.";
+    const repetida = repetidaNoPainel(p, c, id);
+    if (repetida) return repetida;
+    const mudou = [
+      conta.valor !== campos.valor ? `valor era ${reais(conta.valor)}` : "",
+      conta.fornecedor !== campos.fornecedor ? `fornecedor era ${conta.fornecedor}` : "",
+      conta.forma !== campos.forma ? "forma" : "",
+      conta.data !== campos.data || (conta.compensa ?? null) !== compensa ? "data" : "",
+      conta.centroId !== campos.centroId ? "categoria" : "",
+      conta.codigo !== campos.codigo ? "código" : "",
+      conta.comNota !== campos.comNota ? "nota" : "",
+      conta.descricao !== campos.descricao ? "descrição" : "",
+    ].filter(Boolean);
+    Object.assign(conta, campos);
+    if (compensa) conta.compensa = compensa;
+    else delete conta.compensa;
+    if (c.guardarChave) p.chaves[chaveFornecedor(campos.fornecedor)] = campos.codigo;
+    onde = `editou: ${rotuloDe(campos.fornecedor, campos.valor)}${mudou.length ? ` · ${mudou.join(", ")}` : ""}`;
+  });
+  if (erro) return { ok: false, mensagem: erro };
+  if (!emTeste()) await registrar({ tipo: "conta", usuario: s.usuario, nome: s.nome, onde });
   revalidatePath("/contas");
   return { ok: true, mensagem: "" };
 }
