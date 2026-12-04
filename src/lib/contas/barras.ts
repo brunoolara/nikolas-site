@@ -80,8 +80,10 @@ export function linhaDoCodigoDeBarras(b: string): string | null {
 /** Dígito de 5 larguras (barras ou espaços), ou -1. */
 function digito(l: number[]): number {
   const ordem = [...l].sort((a, b) => b - a);
-  // tem que haver um salto claro entre as 2 largas e as 3 finas
-  if (ordem[1] < 1.5 * ordem[2]) return -1;
+  // tem que haver um salto entre as 2 largas e as 3 finas. Em foto pequena
+  // (WhatsApp, ~1600 pixels) a larga chega a medir só 1,3 vez a fina; o
+  // dígito verificador do boleto recusa qualquer número trocado.
+  if (ordem[1] < 1.2 * ordem[2]) return -1;
   const corte = (ordem[1] + ordem[2]) / 2;
   return PADROES.indexOf(l.map((x) => (x > corte ? "1" : "0")).join(""));
 }
@@ -150,7 +152,7 @@ function elementos(perfil: Float32Array): { larg: number[]; escuroPrimeiro: bool
  * espaço fino entre duas barras largas quando a foto está borrada e ele nem
  * chega a ficar claro de verdade (o limiar da média não vê).
  */
-function elementosPorPicos(perfil: Float32Array): { larg: number[]; escuroPrimeiro: boolean } {
+function elementosPorPicos(perfil: Float32Array, fracao: number): { larg: number[]; escuroPrimeiro: boolean } {
   const n = perfil.length;
   let min = 255;
   let max = 0;
@@ -158,7 +160,7 @@ function elementosPorPicos(perfil: Float32Array): { larg: number[]; escuroPrimei
     min = Math.min(min, perfil[k]);
     max = Math.max(max, perfil[k]);
   }
-  const delta = (max - min) * 0.12;
+  const delta = (max - min) * fracao;
   // vales e picos alternados, com histerese de `delta` para não pegar ruído
   const extremos: number[] = [];
   let subindo = perfil[1] >= perfil[0];
@@ -229,8 +231,17 @@ export function lerBarras(cinza: ArrayLike<number>, largura: number, altura: num
   const cy = altura / 2;
   const raio = Math.hypot(largura, altura) / 2;
   const vistos = new Map<string, number>();
-  // deitado e em pé primeiro; depois um pouco tortos
-  const angulos = [0, 90, -4, 4, 86, 94, -8, 8, 82, 98, -12, 12, 78, 102];
+  // deitado e em pé primeiro; depois um pouco tortos, de 2 em 2 graus (a
+  // linha precisa correr dentro da faixa do código, que é baixa e comprida)
+  const angulos = [0, 90];
+  for (let a = 2; a <= 12; a += 2) angulos.push(-a, a, 90 - a, 90 + a);
+  // pelo limiar; pelos picos com folga (não pega ruído de foto ampliada) e,
+  // se nada, pelos picos mais finos (pega o espaço fino da foto pequena)
+  const medidas = [
+    elementos,
+    (p: Float32Array) => elementosPorPicos(p, 0.12),
+    (p: Float32Array) => elementosPorPicos(p, 0.07),
+  ];
   const valores = new Float32Array(2 * Math.ceil(raio) + 2);
   for (const graus of angulos) {
     const r = (graus * Math.PI) / 180;
@@ -251,7 +262,7 @@ export function lerBarras(cinza: ArrayLike<number>, largura: number, altura: num
       if (n < 300) continue;
       const perfil = valores.subarray(0, n);
       let lido: string | null = null;
-      for (const medir of [elementos, elementosPorPicos]) {
+      for (const medir of medidas) {
         const { larg, escuroPrimeiro } = medir(perfil);
         if (larg.length >= 227) lido = procurar(larg, escuroPrimeiro);
         if (lido) break;
