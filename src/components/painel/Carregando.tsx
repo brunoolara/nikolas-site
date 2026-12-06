@@ -85,7 +85,7 @@ export function TelaCarregando() {
   if (!noPainel) return null;
   return (
     <div className="painel">
-      <header className="sticky top-0 z-30 border-b border-verde-escuro bg-verde text-papel">
+      <header className="p-topo sticky top-0 z-30 border-b border-verde-escuro bg-verde text-papel">
         <div className="mx-auto flex h-14 max-w-5xl items-center gap-2 px-4 lg:h-auto lg:py-2.5">
           <span className="-ml-2 flex h-11 w-11 shrink-0 items-center justify-center text-papel lg:hidden" aria-hidden>
             <Icone nome="menu" className="h-6 w-6" />

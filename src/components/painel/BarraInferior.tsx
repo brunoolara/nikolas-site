@@ -9,6 +9,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 import Icone, { type NomeIcone } from "./Icone";
+import { useTelaNoLugar } from "./telaNoLugar";
 
 export type Atalho = {
   href: string;
@@ -33,7 +34,10 @@ export default function BarraInferior({
   contador,
 }: Props) {
   const janela = useRef<HTMLDialogElement>(null);
+  const sonda = useRef<HTMLDivElement>(null);
   const caminho = usePathname();
+  // no iPhone, devolve ao lugar o que é fixo quando o teclado deixa a tela deslocada
+  useTelaNoLugar(sonda);
 
   useEffect(() => {
     janela.current?.close();
@@ -49,6 +53,7 @@ export default function BarraInferior({
 
   return (
     <>
+      <div ref={sonda} className="p-sonda" aria-hidden="true" />
       <nav className="p-barra lg:hidden" aria-label="Atalhos do dia a dia">
         {botoes.map((b) =>
           b === "criar" ? (

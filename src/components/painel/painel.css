@@ -30,6 +30,21 @@ html:has(.painel) {
     box-shadow: var(--p-sombra-alta);
   }
 }
+/* iPhone com o painel instalado: depois do teclado, o iOS 26 às vezes deixa
+   deslocada a área onde prende o que é fixo, e a cápsula sobe para o meio da
+   tela. telaNoLugar.ts mede o desvio e põe nestas duas variáveis; aqui o que
+   é fixo volta para a borda da tela. Sem o bug, ficam em 0. (06/12/2026) */
+.p-topo {
+  translate: 0 var(--p-desvio-topo, 0px);
+}
+/* a régua invisível que mede a área onde o iOS prende o que é fixo */
+.p-sonda {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  visibility: hidden;
+  pointer-events: none;
+}
 @keyframes p-gaveta-entra {
   from {
     transform: translateX(-100%);
@@ -453,6 +468,7 @@ html:has(.painel) {
     box-shadow: 0 -4px 16px rgb(27 23 16 / 0.06);
     -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
+    translate: 0 var(--p-desvio-baixo, 0px);
   }
 
   /* Rodapé do celular: cinco botões numa cápsula de vidro que flutua acima
@@ -478,6 +494,7 @@ html:has(.painel) {
       0 12px 32px rgb(27 23 16 / 0.16),
       0 2px 6px rgb(27 23 16 / 0.08),
       inset 0 1px 0 rgb(255 255 255 / 0.8);
+    translate: 0 var(--p-desvio-baixo, 0px);
   }
   @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
     .p-barra {
@@ -557,7 +574,10 @@ html:has(.painel) {
   .p-gaveta {
     inset: 0 auto 0 0;
     width: min(20rem, 85vw);
-    height: 100dvh;
+    /* com a tela deslocada (ver .p-topo), começa no alto da tela de verdade
+       e vai até o fim dela */
+    height: calc(100dvh + var(--p-desvio-baixo, 0px) - var(--p-desvio-topo, 0px));
+    translate: 0 var(--p-desvio-topo, 0px);
     box-shadow: var(--p-sombra-alta);
   }
   .p-folha {
@@ -567,6 +587,7 @@ html:has(.painel) {
     margin-inline: auto;
     border-radius: 24px;
     box-shadow: var(--p-sombra-alta);
+    translate: 0 var(--p-desvio-baixo, 0px);
   }
   .p-folha-corpo {
     padding: 0.6rem 1rem 1rem;

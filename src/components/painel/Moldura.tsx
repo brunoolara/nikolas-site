@@ -105,7 +105,7 @@ export default async function Moldura({ atual }: { atual: Secao }) {
       <Abertura />
       {/* verde da marca; no Início ele continua na faixa da saudação, sem a linha de baixo */}
       <header
-        className={`sticky top-0 z-30 bg-verde text-papel print:hidden ${atual === "inicio" ? "" : "border-b border-verde-escuro"}`}
+        className={`p-topo sticky top-0 z-30 bg-verde text-papel print:hidden ${atual === "inicio" ? "" : "border-b border-verde-escuro"}`}
       >
         <div className="mx-auto flex h-14 max-w-5xl items-center gap-2 px-4 lg:h-auto lg:gap-3 lg:py-2.5">
           <MenuLateral
