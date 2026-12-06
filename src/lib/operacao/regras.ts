@@ -300,25 +300,61 @@ export function painelMesas(comandas: Comanda[], agora: number): PainelMesas {
 // e delivery e somando por forma de pagamento (os mesmos grupos do
 // Faturamento). Comanda cancelada e pagamento do "clube" ficam de fora. A
 // abertura do caixa e as sangrias não vêm nas comandas: continuam na Takeat.
+//
+// A receber (pedido do Bruno no mesmo dia, para ver quanto o dia vai fechar):
+// o que falta pagar nas comandas de hoje ainda em aberto. Mesa aberta: o
+// total com os 10% menos o que ela já pagou. Delivery em preparo ou que já
+// saiu: o total com a entrega menos o já pago (quase todo é pago na entrega
+// ou na retirada). Fica de fora o pedido esperando pagamento online (pode
+// nunca ser pago) e a encomenda agendada para outro dia.
 
 export type PainelCaixa = {
+  /** Já recebido: salão + delivery. */
   total: number;
-  /** Mesas com algum pagamento, inclusive as ainda abertas que pagaram uma parte. */
-  salao: { valor: number; comandas: number };
-  delivery: { valor: number; pedidos: number };
-  /** Da forma que mais entrou para a que menos entrou. */
+  aReceber: number;
+  /** comandas: mesas com algum pagamento, inclusive abertas que pagaram uma parte. abertas: mesas com algo a pagar. */
+  salao: { valor: number; comandas: number; aReceber: number; abertas: number };
+  delivery: { valor: number; pedidos: number; aReceber: number; abertos: number };
+  /** Do recebido, da forma que mais entrou para a que menos entrou. */
   pagamentos: { grupo: GrupoPagamento; valor: number; qtd: number }[];
 };
 
+const esperaPagamentoOnline = (c: Comanda) =>
+  c.status === "waiting_payment" ||
+  (c.bills ?? []).some((b) =>
+    (b.order_baskets ?? []).some((k) => k.order_status === "waiting_payment" || k.order_status === "canceled_waiting_payment"),
+  );
+
 export function painelCaixa(comandas: Comanda[], agora: number): PainelCaixa {
   const inicioDia = inicioDoServico(agora);
+  const amanha = inicioDia + 86_400_000;
   const r2 = (n: number) => Math.round(n * 100) / 100;
-  const salao = { valor: 0, comandas: 0 };
-  const delivery = { valor: 0, pedidos: 0 };
+  const salao = { valor: 0, comandas: 0, aReceber: 0, abertas: 0 };
+  const delivery = { valor: 0, pedidos: 0, aReceber: 0, abertos: 0 };
   const grupos = new Map<GrupoPagamento, { valor: number; qtd: number }>();
   for (const c of comandas) {
     if (cancelada(c) || !(ms(c.start_time) >= inicioDia)) continue;
     const pagos = (c.payments ?? []).filter((p) => p.payment_method?.keyword !== "clube" && num(p.payment_value) > 0);
+    const pago = (c.payments ?? []).reduce((s, p) => s + num(p.payment_value), 0);
+
+    if (ehDelivery(c)) {
+      const etapa = etapaDelivery(c);
+      const outroDia = Boolean(c.scheduled_to) && ms(c.scheduled_to) >= amanha;
+      if ((etapa === "preparo" || etapa === "saiu") && !esperaPagamentoOnline(c) && !outroDia) {
+        const falta = (num(c.total_delivery_price) || num(c.total_price)) - pago;
+        if (falta > 0.009) {
+          delivery.aReceber += falta;
+          delivery.abertos += 1;
+        }
+      }
+    } else if (aberta(c)) {
+      const falta = (num(c.total_service_price) || num(c.total_price)) - pago;
+      if (falta > 0.009) {
+        salao.aReceber += falta;
+        salao.abertas += 1;
+      }
+    }
+
     if (!pagos.length) continue;
     const canal = ehDelivery(c) ? delivery : salao;
     for (const p of pagos) {
@@ -333,8 +369,9 @@ export function painelCaixa(comandas: Comanda[], agora: number): PainelCaixa {
   }
   return {
     total: r2(salao.valor + delivery.valor),
-    salao: { ...salao, valor: r2(salao.valor) },
-    delivery: { ...delivery, valor: r2(delivery.valor) },
+    aReceber: r2(salao.aReceber + delivery.aReceber),
+    salao: { ...salao, valor: r2(salao.valor), aReceber: r2(salao.aReceber) },
+    delivery: { ...delivery, valor: r2(delivery.valor), aReceber: r2(delivery.aReceber) },
     pagamentos: [...grupos]
       .map(([grupo, g]) => ({ grupo, valor: r2(g.valor), qtd: g.qtd }))
       .sort((a, b) => b.valor - a.valor),

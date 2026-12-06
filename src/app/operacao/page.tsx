@@ -117,25 +117,41 @@ function Numero({
 
 function TelaCaixa({ p }: { p: PainelCaixa }) {
   const dinheiro = p.pagamentos.find((g) => g.grupo === "dinheiro")?.valor ?? 0;
+  const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
   return (
     <>
       <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Numero rotulo="Vendas hoje" valor={reais(p.total)} detalhe="Salão e delivery, com os 10%" />
+        <Numero rotulo="Previsão do dia" valor={reais(p.total + p.aReceber)} detalhe="Recebido + a receber, com os 10%" />
+        <Numero rotulo="Recebido" valor={reais(p.total)} detalhe="Salão e delivery" />
         <Numero
-          rotulo="Salão"
-          valor={reais(p.salao.valor)}
-          detalhe={`${p.salao.comandas} ${p.salao.comandas === 1 ? "mesa" : "mesas"} · com os 10%`}
+          rotulo="A receber"
+          valor={reais(p.aReceber)}
+          detalhe={`${plural(p.salao.abertas, "mesa aberta", "mesas abertas")} · ${plural(p.delivery.abertos, "pedido", "pedidos")}`}
         />
-        <Numero
-          rotulo="Delivery"
-          valor={reais(p.delivery.valor)}
-          detalhe={`${p.delivery.pedidos} ${p.delivery.pedidos === 1 ? "pedido pago" : "pedidos pagos"} até agora`}
+        <Numero rotulo="Dinheiro recebido" valor={reais(dinheiro)} detalhe="Sem a abertura do caixa" />
+      </div>
+
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <Canal
+          nome="Salão"
+          recebido={p.salao.valor}
+          aReceber={p.salao.aReceber}
+          detalheRecebido={plural(p.salao.comandas, "mesa", "mesas")}
+          detalheAReceber={plural(p.salao.abertas, "mesa aberta", "mesas abertas")}
+          nota="Com os 10%"
         />
-        <Numero rotulo="Dinheiro" valor={reais(dinheiro)} detalhe="Sem a abertura do caixa" />
+        <Canal
+          nome="Delivery"
+          recebido={p.delivery.valor}
+          aReceber={p.delivery.aReceber}
+          detalheRecebido={plural(p.delivery.pedidos, "pedido", "pedidos")}
+          detalheAReceber={`${plural(p.delivery.abertos, "pedido", "pedidos")} em preparo ou na rua`}
+          nota="Com a taxa de entrega"
+        />
       </div>
 
       <section className="p-cartao mt-6 p-4 sm:p-5">
-        <h2 className="p-cartao-titulo">Formas de pagamento</h2>
+        <h2 className="p-cartao-titulo">Recebido por forma de pagamento</h2>
         {p.pagamentos.length ? (
           <ul className="mt-3 space-y-3">
             {p.pagamentos.map((g) => (
@@ -163,10 +179,52 @@ function TelaCaixa({ p }: { p: PainelCaixa }) {
       </section>
 
       <p className="mt-4 text-xs text-cafe">
-        Soma os pagamentos das comandas abertas hoje, inclusive das mesas ainda abertas que já pagaram uma parte. A
-        abertura do caixa e as sangrias continuam só na Takeat.
+        Conta as comandas abertas hoje. Recebido: os pagamentos já lançados, inclusive de mesas abertas que pagaram uma
+        parte. A receber: o que falta nas mesas abertas e nos pedidos de delivery em preparo ou na rua; pedido
+        esperando pagamento online fica de fora. A abertura do caixa e as sangrias continuam só na Takeat.
       </p>
     </>
+  );
+}
+
+/** Salão ou delivery: o total previsto, e embaixo o recebido e o que falta receber. */
+function Canal({
+  nome,
+  recebido,
+  aReceber,
+  detalheRecebido,
+  detalheAReceber,
+  nota,
+}: {
+  nome: string;
+  recebido: number;
+  aReceber: number;
+  detalheRecebido: string;
+  detalheAReceber: string;
+  nota: string;
+}) {
+  return (
+    <div className="p-cartao p-4">
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="p-kpi-rotulo">{nome}</p>
+        <p className="text-xs text-cafe">{nota}</p>
+      </div>
+      <p className="p-kpi-valor">{reais(recebido + aReceber)}</p>
+      <dl className="mt-2 space-y-1 text-sm">
+        <div className="flex items-baseline justify-between gap-3">
+          <dt>
+            Recebido <span className="text-cafe">· {detalheRecebido}</span>
+          </dt>
+          <dd className="shrink-0 whitespace-nowrap tabular-nums">{reais(recebido)}</dd>
+        </div>
+        <div className="flex items-baseline justify-between gap-3">
+          <dt>
+            A receber <span className="text-cafe">· {detalheAReceber}</span>
+          </dt>
+          <dd className="shrink-0 whitespace-nowrap tabular-nums">{reais(aReceber)}</dd>
+        </div>
+      </dl>
+    </div>
   );
 }
 
