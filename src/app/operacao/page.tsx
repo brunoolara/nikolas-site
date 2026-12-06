@@ -73,11 +73,25 @@ export default async function AoVivo({ searchParams }: PageProps<"/operacao">) {
   );
 }
 
-function Numero({ rotulo, valor, detalhe, alerta }: { rotulo: string; valor: string; detalhe?: string; alerta?: boolean }) {
+function Numero({
+  rotulo,
+  valor,
+  complemento,
+  detalhe,
+  alerta,
+}: {
+  rotulo: string;
+  valor: string;
+  /** Uma segunda informação de peso, logo abaixo do número (ex.: o valor das mesas fechadas). */
+  complemento?: string;
+  detalhe?: string;
+  alerta?: boolean;
+}) {
   return (
     <div className={`p-cartao p-4 ${alerta ? "border-[var(--p-vermelho)]/50 bg-[var(--p-vermelho-fundo)]" : ""}`}>
       <p className="p-kpi-rotulo">{rotulo}</p>
       <p className={`p-kpi-valor ${alerta ? "text-[var(--p-vermelho)]" : ""}`}>{valor}</p>
+      {complemento ? <p className="mt-0.5 text-sm font-semibold tabular-nums">{complemento}</p> : null}
       {detalhe ? <p className="mt-0.5 text-xs text-cafe">{detalhe}</p> : null}
     </div>
   );
@@ -100,9 +114,11 @@ function TelaMesas({ p }: { p: ReturnType<typeof painelMesas> }) {
         <Numero
           rotulo="Fechadas hoje"
           valor={String(p.fechadasHoje)}
+          // o que essas mesas pagaram, sem os 10% (como o consumo em aberto)
+          complemento={p.fechadasHoje ? reais(p.recebidoHoje) : undefined}
           detalhe={
             p.ticketMedio !== null
-              ? `Ticket ${reais(p.ticketMedio)}${p.permanenciaMedia ? ` · ${duracao(p.permanenciaMedia)} em média` : ""}`
+              ? `Sem os 10% · ticket ${reais(p.ticketMedio)}${p.permanenciaMedia ? ` · ${duracao(p.permanenciaMedia)} em média` : ""}`
               : "—"
           }
         />
