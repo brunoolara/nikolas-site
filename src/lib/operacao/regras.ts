@@ -12,6 +12,7 @@
 //   Passou de 30 min, a mesa fica em alerta.
 
 import type { Comanda } from "@/lib/takeat/comandas";
+import { grupoDe, type GrupoPagamento } from "@/lib/faturamento/calculo";
 
 export const LIMITE_DELIVERY_MIN = 60;
 export const ATENCAO_DELIVERY_MIN = 45;
@@ -252,7 +253,9 @@ export type PainelMesas = {
   paradas: number;
   consumoAberto: number;
   fechadasHoje: number;
+  /** O que as mesas fechadas hoje pagaram, com os 10% (Bruno, 06/12/2026). */
   recebidoHoje: number;
+  /** Também com os 10%. */
   ticketMedio: number | null;
   permanenciaMedia: number | null;
 };
@@ -267,9 +270,11 @@ export function painelMesas(comandas: Comanda[], agora: number): PainelMesas {
     .sort((a, b) => Number(b.parada) - Number(a.parada) || a.rotulo.localeCompare(b.rotulo, "pt-BR", { numeric: true }));
 
   const fechadas = salao.filter((c) => !aberta(c) && !cancelada(c) && ms(c.start_time) >= inicioDia);
+  // o que cada mesa pagou, com os 10%, até o total com a taxa (como o "Presencial" da Takeat)
   const recebido = fechadas.reduce((s, c) => {
     const pago = (c.payments ?? []).reduce((t, p) => t + num(p.payment_value), 0);
-    return s + Math.min(pago || num(c.total_price), num(c.total_price));
+    const total = num(c.total_service_price) || num(c.total_price);
+    return s + Math.min(pago || total, total);
   }, 0);
   const permanencias = fechadas
     .map((c) => min(ms(c.start_time), ms(c.end_time || c.completed_at)))
@@ -285,6 +290,54 @@ export function painelMesas(comandas: Comanda[], agora: number): PainelMesas {
     permanenciaMedia: permanencias.length
       ? Math.round(permanencias.reduce((s, m) => s + m, 0) / permanencias.length)
       : null,
+  };
+}
+
+// --------------------------------------------------------------------- caixa
+// A aba Caixa do Ao vivo (Bruno, 06/12/2026): a tela de caixa da Takeat
+// resumida. Soma os pagamentos das comandas abertas hoje (salão com os 10%,
+// delivery com a entrega), como o "Vendas" do caixa da Takeat, separando salão
+// e delivery e somando por forma de pagamento (os mesmos grupos do
+// Faturamento). Comanda cancelada e pagamento do "clube" ficam de fora. A
+// abertura do caixa e as sangrias não vêm nas comandas: continuam na Takeat.
+
+export type PainelCaixa = {
+  total: number;
+  /** Mesas com algum pagamento, inclusive as ainda abertas que pagaram uma parte. */
+  salao: { valor: number; comandas: number };
+  delivery: { valor: number; pedidos: number };
+  /** Da forma que mais entrou para a que menos entrou. */
+  pagamentos: { grupo: GrupoPagamento; valor: number; qtd: number }[];
+};
+
+export function painelCaixa(comandas: Comanda[], agora: number): PainelCaixa {
+  const inicioDia = inicioDoServico(agora);
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const salao = { valor: 0, comandas: 0 };
+  const delivery = { valor: 0, pedidos: 0 };
+  const grupos = new Map<GrupoPagamento, { valor: number; qtd: number }>();
+  for (const c of comandas) {
+    if (cancelada(c) || !(ms(c.start_time) >= inicioDia)) continue;
+    const pagos = (c.payments ?? []).filter((p) => p.payment_method?.keyword !== "clube" && num(p.payment_value) > 0);
+    if (!pagos.length) continue;
+    const canal = ehDelivery(c) ? delivery : salao;
+    for (const p of pagos) {
+      const valor = num(p.payment_value);
+      canal.valor += valor;
+      const g = grupoDe(p.payment_method?.name ?? "");
+      const atual = grupos.get(g) ?? { valor: 0, qtd: 0 };
+      grupos.set(g, { valor: atual.valor + valor, qtd: atual.qtd + 1 });
+    }
+    if (canal === delivery) delivery.pedidos += 1;
+    else salao.comandas += 1;
+  }
+  return {
+    total: r2(salao.valor + delivery.valor),
+    salao: { ...salao, valor: r2(salao.valor) },
+    delivery: { ...delivery, valor: r2(delivery.valor) },
+    pagamentos: [...grupos]
+      .map(([grupo, g]) => ({ grupo, valor: r2(g.valor), qtd: g.qtd }))
+      .sort((a, b) => b.valor - a.valor),
   };
 }
 

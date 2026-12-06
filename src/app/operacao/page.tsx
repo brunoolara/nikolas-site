@@ -1,6 +1,8 @@
 // Ao vivo: mesas abertas e pedidos de delivery, numa tela só, com abas.
-// A aba fica no endereço (?ver=delivery). Os dados vêm de uma leitura da
-// Takeat compartilhada por todo mundo e renovada a cada 2 min no servidor.
+// A aba fica no endereço (?ver=delivery, ?ver=caixa). Os dados vêm de uma
+// leitura da Takeat compartilhada por todo mundo e renovada a cada 2 min no
+// servidor. A aba Caixa (o caixa da Takeat resumido) é só dos gestores, como
+// o Faturamento e o Caixa.
 
 import Link from "next/link";
 import { exigir } from "@/lib/acessos/sessao";
@@ -12,22 +14,33 @@ import {
   painelDelivery,
   instanteAtual,
   painelMesas,
+  painelCaixa,
   type Mesa,
+  type PainelCaixa,
   type PedidoDelivery,
 } from "@/lib/operacao/regras";
+import { ROTULO_PAGAMENTO } from "@/lib/faturamento/calculo";
+import { ehGestor } from "@/lib/notificacoes/armazem";
 import { reais } from "@/lib/caixinha/tipos";
 import Cabecalho from "@/components/painel/Cabecalho";
 import Icone from "@/components/painel/Icone";
 import AutoAtualizar from "./AutoAtualizar";
 
 export default async function AoVivo({ searchParams }: PageProps<"/operacao">) {
-  if (!(await exigir("operacao")).liberado) return null;
+  const { sessao, liberado } = await exigir("operacao");
+  if (!liberado) return null;
+  const gestor = ehGestor(sessao);
   const [busca, leitura] = await Promise.all([searchParams, comandasAoVivo()]);
-  const aba = busca.ver === "delivery" ? "delivery" : "mesas";
+  const aba = busca.ver === "delivery" ? "delivery" : busca.ver === "caixa" && gestor ? "caixa" : "mesas";
   // o instante da leitura de cada pedido muda a cada minuto: por isso é lido aqui, e não no componente
   const agora = instanteAtual();
   const mesas = painelMesas(leitura.comandas, agora);
   const delivery = painelDelivery(leitura.comandas, agora);
+  const abas: [chave: "mesas" | "delivery" | "caixa", nome: string, href: string, qtd: number | null, alertas: number][] = [
+    ["mesas", "Mesas", "/operacao", mesas.abertas.length, mesas.paradas],
+    ["delivery", "Delivery", "/operacao?ver=delivery", delivery.emPreparo.length, delivery.atrasados],
+  ];
+  if (gestor) abas.push(["caixa", "Caixa", "/operacao?ver=caixa", null, 0]);
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:py-10">
@@ -45,12 +58,7 @@ export default async function AoVivo({ searchParams }: PageProps<"/operacao">) {
       ) : null}
 
       <div className="p-abas mt-6" role="tablist">
-        {(
-          [
-            ["mesas", "Mesas", "/operacao", mesas.abertas.length, mesas.paradas],
-            ["delivery", "Delivery", "/operacao?ver=delivery", delivery.emPreparo.length, delivery.atrasados],
-          ] as const
-        ).map(([chave, nome, href, qtd, alertas]) => (
+        {abas.map(([chave, nome, href, qtd, alertas]) => (
           <Link
             key={chave}
             href={href}
@@ -58,9 +66,11 @@ export default async function AoVivo({ searchParams }: PageProps<"/operacao">) {
             aria-selected={aba === chave}
             className="p-aba"
           >
-            <Icone nome={chave === "mesas" ? "mesa" : "moto"} className="h-4 w-4" />
+            <Icone nome={chave === "mesas" ? "mesa" : chave === "delivery" ? "moto" : "caixa"} className="h-4 w-4" />
             {nome}
-            <span className={`rounded-full px-1.5 text-xs ${aba === chave ? "bg-papel/20" : "bg-creme"}`}>{qtd}</span>
+            {qtd !== null ? (
+              <span className={`rounded-full px-1.5 text-xs ${aba === chave ? "bg-papel/20" : "bg-creme"}`}>{qtd}</span>
+            ) : null}
             {alertas ? (
               <span className="rounded-full bg-[var(--p-vermelho)] px-1.5 text-xs text-white">{alertas}</span>
             ) : null}
@@ -68,7 +78,13 @@ export default async function AoVivo({ searchParams }: PageProps<"/operacao">) {
         ))}
       </div>
 
-      {aba === "mesas" ? <TelaMesas p={mesas} /> : <TelaDelivery p={delivery} />}
+      {aba === "mesas" ? (
+        <TelaMesas p={mesas} />
+      ) : aba === "delivery" ? (
+        <TelaDelivery p={delivery} />
+      ) : (
+        <TelaCaixa p={painelCaixa(leitura.comandas, agora)} />
+      )}
     </div>
   );
 }
@@ -97,6 +113,63 @@ function Numero({
   );
 }
 
+// ----------------------------------------------------------------- caixa
+
+function TelaCaixa({ p }: { p: PainelCaixa }) {
+  const dinheiro = p.pagamentos.find((g) => g.grupo === "dinheiro")?.valor ?? 0;
+  return (
+    <>
+      <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Numero rotulo="Vendas hoje" valor={reais(p.total)} detalhe="Salão e delivery, com os 10%" />
+        <Numero
+          rotulo="Salão"
+          valor={reais(p.salao.valor)}
+          detalhe={`${p.salao.comandas} ${p.salao.comandas === 1 ? "mesa" : "mesas"} · com os 10%`}
+        />
+        <Numero
+          rotulo="Delivery"
+          valor={reais(p.delivery.valor)}
+          detalhe={`${p.delivery.pedidos} ${p.delivery.pedidos === 1 ? "pedido pago" : "pedidos pagos"} até agora`}
+        />
+        <Numero rotulo="Dinheiro" valor={reais(dinheiro)} detalhe="Sem a abertura do caixa" />
+      </div>
+
+      <section className="p-cartao mt-6 p-4 sm:p-5">
+        <h2 className="p-cartao-titulo">Formas de pagamento</h2>
+        {p.pagamentos.length ? (
+          <ul className="mt-3 space-y-3">
+            {p.pagamentos.map((g) => (
+              <li key={g.grupo}>
+                <div className="flex items-baseline justify-between gap-3 text-sm">
+                  <span>
+                    {ROTULO_PAGAMENTO[g.grupo]}{" "}
+                    <span className="text-cafe">
+                      · {g.qtd} {g.qtd === 1 ? "pagamento" : "pagamentos"}
+                    </span>
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap tabular-nums">
+                    {reais(g.valor)} <span className="text-cafe">· {Math.round((g.valor / p.total) * 100)}%</span>
+                  </span>
+                </div>
+                <div className="mt-1 h-1.5 rounded-full bg-creme">
+                  <div className="h-1.5 rounded-full bg-verde/80" style={{ width: `${(g.valor / p.total) * 100}%` }} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-2 text-sm text-cafe">Nenhum pagamento hoje ainda.</p>
+        )}
+      </section>
+
+      <p className="mt-4 text-xs text-cafe">
+        Soma os pagamentos das comandas abertas hoje, inclusive das mesas ainda abertas que já pagaram uma parte. A
+        abertura do caixa e as sangrias continuam só na Takeat.
+      </p>
+    </>
+  );
+}
+
 // ----------------------------------------------------------------- mesas
 
 function TelaMesas({ p }: { p: ReturnType<typeof painelMesas> }) {
@@ -114,11 +187,11 @@ function TelaMesas({ p }: { p: ReturnType<typeof painelMesas> }) {
         <Numero
           rotulo="Fechadas hoje"
           valor={String(p.fechadasHoje)}
-          // o que essas mesas pagaram, sem os 10% (como o consumo em aberto)
+          // o que essas mesas pagaram, com os 10% (Bruno, 06/12/2026)
           complemento={p.fechadasHoje ? reais(p.recebidoHoje) : undefined}
           detalhe={
             p.ticketMedio !== null
-              ? `Sem os 10% · ticket ${reais(p.ticketMedio)}${p.permanenciaMedia ? ` · ${duracao(p.permanenciaMedia)} em média` : ""}`
+              ? `Com os 10% · ticket ${reais(p.ticketMedio)}${p.permanenciaMedia ? ` · ${duracao(p.permanenciaMedia)} em média` : ""}`
               : "—"
           }
         />
