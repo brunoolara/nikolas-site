@@ -1,13 +1,18 @@
 "use client";
 
 // A tela do PC: um botão grande por pessoa (toca para marcar ou desmarcar),
-// a taxa do turno, quanto cada um recebe e o botão de fechar e pagar. Embaixo
-// de quem está marcado, "Freelancer neste turno" liga ou desliga a diária,
-// sem mostrar o valor (só os gestores veem, na Caixinha).
+// a taxa do turno, quanto cada um recebe e o botão "Fechar caixinha", que
+// fecha o turno sem pagar: o valor fica a pagar pelo gestor (Bruno, 07/12/2026).
+// Embaixo de quem está marcado, "Freelancer neste turno" liga ou desliga a
+// diária, sem mostrar o valor (só os gestores veem, na Caixinha).
+//
+// O toque muda a tela na hora (useOptimistic) e o servidor confirma depois;
+// se ele recusar, a tela volta ao que era e o aviso diz por quê. Os valores
+// de quem está marcado só chegam com a resposta do servidor.
 
-import { useState, useTransition } from "react";
+import { useOptimistic, useState, useTransition } from "react";
 import { PARTE_EQUIPE, PCT_DELIVERY, reais, ROTULO_TURNO, type Turno } from "@/lib/caixinha/tipos";
-import { acaoPcDiaria, acaoPcNaoPago, acaoPcPagarTurno, acaoPcPresenca } from "@/app/caixinha/acoes";
+import { acaoPcDiaria, acaoPcNaoPago, acaoPcPresenca } from "@/app/caixinha/acoes";
 
 export type PessoaTela = {
   id: string;
@@ -21,6 +26,8 @@ export type PessoaTela = {
   descontou: boolean;
   /** Lançado pelo gestor na Caixinha: aqui não se desmarca. */
   freelancer: boolean;
+  /** "Sempre freelancer" na Equipe: ao ser marcada, já entra com a diária. */
+  freelancerPadrao: boolean;
   /** Trabalhou como freelancer neste turno (tem diária). O valor não vem para cá. */
   freelancerNoTurno: boolean;
   /** A diária já foi paga pelo gestor: aqui não muda. */
@@ -36,60 +43,78 @@ type Props = {
   origem: string;
   pessoas: PessoaTela[];
   pago: { em: string; por: string } | null;
-  /** Encerrado sem pagamento ("Não pago no dia"). */
+  /** Fechado sem pagamento (o "Fechar caixinha"). */
   encerrado: { em: string; por: string } | null;
   /** Quem pode estar fechando (o gerente do dia escolhe o próprio nome). */
   responsaveis: string[];
 };
 
+/** Um toque ainda sem a resposta do servidor. */
+type Mudanca = { id: string; presente?: boolean; freelancerNoTurno?: boolean };
+type Cartao = PessoaTela & { pendente?: boolean };
+
+function aplicar(lista: Cartao[], m: Mudanca): Cartao[] {
+  return lista.map((p) => {
+    if (p.id !== m.id) return p;
+    const novo: Cartao = { ...p, pendente: true };
+    if (m.presente !== undefined) {
+      novo.presente = m.presente;
+      // desmarcar tira a diária junto; marcar quem é sempre freelancer já liga
+      novo.freelancerNoTurno = m.presente && p.freelancerPadrao;
+    }
+    if (m.freelancerNoTurno !== undefined) novo.freelancerNoTurno = m.freelancerNoTurno;
+    return novo;
+  });
+}
+
 const rotuloPct = (pct: number) => (pct === 100 ? "" : pct === PCT_DELIVERY ? "delivery" : `${pct}% da parte`);
 
 export default function Tela(props: Props) {
-  const { data, turno, titulo, taxa, equipeRecebe, origem, pessoas, pago, encerrado, responsaveis } = props;
+  const { data, turno, titulo, taxa, equipeRecebe, origem, pago, encerrado, responsaveis } = props;
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
+  const [pessoas, mudar] = useOptimistic<Cartao[], Mudanca>(props.pessoas, aplicar);
+  // os toques nos nomes: não travam a tela, só deixam os valores esmaecidos
   const [ocupado, iniciar] = useTransition();
-  // quem está fechando: escolhido a cada vez, para o pagamento ficar no nome certo
+  const [fechando, iniciarFechar] = useTransition();
+  // quem está fechando: escolhido a cada vez, para o fechamento ficar no nome certo
   const [quem, setQuem] = useState("");
   const presentes = pessoas.filter((p) => p.presente);
   const total = presentes.reduce((s, p) => s + p.recebe, 0);
   const nomeTurno = ROTULO_TURNO[turno].toLowerCase();
   const travado = Boolean(pago || encerrado);
 
-  function marcar(p: PessoaTela) {
+  function marcar(p: Cartao) {
+    setAviso(null);
     iniciar(async () => {
+      mudar({ id: p.id, presente: !p.presente });
       const r = await acaoPcPresenca(data, turno, p.id, !p.presente);
-      setAviso(r.ok ? null : { ok: false, texto: r.mensagem });
+      if (!r.ok) setAviso({ ok: false, texto: r.mensagem });
     });
   }
 
-  function freela(p: PessoaTela) {
+  function freela(p: Cartao) {
+    setAviso(null);
     iniciar(async () => {
+      mudar({ id: p.id, freelancerNoTurno: !p.freelancerNoTurno });
       const r = await acaoPcDiaria(data, turno, p.id, !p.freelancerNoTurno);
-      setAviso(r.ok ? null : { ok: false, texto: r.mensagem });
+      if (!r.ok) setAviso({ ok: false, texto: r.mensagem });
     });
   }
 
-  function pagar() {
+  function fechar() {
+    const quantas = `${presentes.length} ${presentes.length === 1 ? "pessoa" : "pessoas"}`;
     const texto =
-      `Caixinha do ${nomeTurno} pago no dia?\n\n${presentes.length} ${presentes.length === 1 ? "pessoa" : "pessoas"}, ` +
-      `${reais(total)} no total, pago por ${quem}.\n\nDepois de pago, só o Bruno consegue reabrir.`;
+      `Fechar o caixinha do ${nomeTurno}?\n\n${quantas}${taxa === null ? "" : `, ${reais(total)} no total`}. ` +
+      `O valor fica a pagar pelo Bruno. Fechado por ${quem}.\n\nDepois de fechado, só o Bruno consegue mudar.`;
     if (!window.confirm(texto)) return;
-    iniciar(async () => {
-      const r = await acaoPcPagarTurno(data, turno, quem);
-      setAviso({ ok: r.ok, texto: r.mensagem });
-    });
-  }
-
-  function naoPago() {
-    const texto =
-      `Encerrar o ${nomeTurno} sem pagar?\n\n${presentes.length} ${presentes.length === 1 ? "pessoa fica marcada" : "pessoas ficam marcadas"} ` +
-      `e o valor fica a pagar pelo Bruno. Encerrado por ${quem}.\n\nDepois disso, só o Bruno consegue mudar.`;
-    if (!window.confirm(texto)) return;
-    iniciar(async () => {
+    iniciarFechar(async () => {
       const r = await acaoPcNaoPago(data, turno, quem);
       setAviso({ ok: r.ok, texto: r.mensagem });
     });
   }
+
+  // enquanto o servidor não confirma, os valores podem mudar
+  const esmaecido = ocupado ? "opacity-50 transition-opacity" : "transition-opacity";
 
   return (
     <div className="mt-6">
@@ -112,7 +137,7 @@ export default function Tela(props: Props) {
           </p>
         ) : encerrado ? (
           <p className="p-aviso p-aviso-alerta mt-4 text-base">
-            {ROTULO_TURNO[turno]} encerrado sem pagamento às {encerrado.em} por {encerrado.por}. Fica a pagar pelo Bruno.
+            Caixinha do {nomeTurno} fechado às {encerrado.em} por {encerrado.por}. Fica a pagar pelo Bruno.
           </p>
         ) : null}
       </section>
@@ -128,19 +153,20 @@ export default function Tela(props: Props) {
           {(travado ? presentes : pessoas).map((p) => (
             <li
               key={p.id}
+              aria-busy={p.pendente || undefined}
               className={`overflow-hidden rounded-[var(--p-raio)] border-2 transition-colors duration-150 ${
                 p.presente ? "border-verde bg-verde/10" : `border-linha bg-white ${travado ? "" : "hover:border-verde/50"}`
               }`}
             >
               <button
                 type="button"
-                disabled={ocupado || travado || p.freelancer || p.diariaPaga}
+                disabled={travado || p.freelancer || p.diariaPaga}
                 onClick={() => marcar(p)}
                 aria-pressed={p.presente}
-                className="flex min-h-20 w-full items-center gap-3 p-4 text-left disabled:cursor-default"
+                className="flex min-h-20 w-full touch-manipulation items-center gap-3 p-4 text-left disabled:cursor-default"
               >
                 <span
-                  className={`flex size-8 shrink-0 items-center justify-center rounded-full border-2 text-lg font-bold ${
+                  className={`flex size-8 shrink-0 items-center justify-center rounded-full border-2 text-lg font-bold transition-colors duration-150 ${
                     p.presente ? "border-verde bg-verde text-papel" : "border-linha text-transparent"
                   }`}
                   aria-hidden
@@ -158,9 +184,14 @@ export default function Tela(props: Props) {
                   </span>
                 </span>
                 {p.presente ? (
-                  <span className="shrink-0 text-right">
-                    <span className="block text-2xl font-semibold tabular-nums">{reais(p.recebe)}</span>
-                    {p.descontou ? <span className="block text-xs text-cafe">já descontado o consumo</span> : null}
+                  <span className={`shrink-0 text-right ${esmaecido}`}>
+                    {/* marcado agora: o valor vem com a resposta do servidor */}
+                    <span className="block text-2xl font-semibold tabular-nums">
+                      {p.pendente ? "…" : reais(p.recebe)}
+                    </span>
+                    {p.descontou && !p.pendente ? (
+                      <span className="block text-xs text-cafe">já descontado o consumo</span>
+                    ) : null}
                   </span>
                 ) : null}
               </button>
@@ -169,11 +200,11 @@ export default function Tela(props: Props) {
                 <div className="border-t border-verde/20 px-4 py-2">
                   <button
                     type="button"
-                    disabled={ocupado || travado || p.diariaPaga}
+                    disabled={travado || p.diariaPaga}
                     onClick={() => freela(p)}
                     aria-pressed={p.freelancerNoTurno}
                     aria-label={`${p.nome} trabalhou como freelancer neste turno`}
-                    className={`inline-flex min-h-10 items-center gap-2 rounded-full border-2 px-3.5 text-sm font-semibold transition-colors duration-150 disabled:cursor-default ${
+                    className={`inline-flex min-h-10 touch-manipulation items-center gap-2 rounded-full border-2 px-3.5 text-sm font-semibold transition-colors duration-150 disabled:cursor-default ${
                       p.freelancerNoTurno
                         ? "border-verde bg-verde text-papel"
                         : "border-linha bg-white text-cafe hover:border-verde/60 hover:text-verde"
@@ -197,9 +228,9 @@ export default function Tela(props: Props) {
         <section className="p-cartao mt-6 flex flex-wrap items-end justify-between gap-4 p-5">
           <div>
             <p className="p-kpi-rotulo">Total a pagar no {nomeTurno}</p>
-            <p className="p-kpi-valor tabular-nums">{reais(total)}</p>
+            <p className={`p-kpi-valor tabular-nums ${esmaecido}`}>{reais(total)}</p>
             {taxa === null ? (
-              <p className="mt-1 text-sm text-cafe">Sem a taxa da Takeat não dá para pagar. Avise o Bruno.</p>
+              <p className="mt-1 text-sm text-cafe">Sem a taxa da Takeat agora. Dá para fechar: o Bruno confere a taxa.</p>
             ) : null}
           </div>
           <label className="w-full sm:w-auto sm:min-w-72">
@@ -213,24 +244,14 @@ export default function Tela(props: Props) {
               ))}
             </select>
           </label>
-          <div className="flex flex-wrap gap-3">
-            <button
-              type="button"
-              disabled={ocupado || !presentes.length || !quem}
-              onClick={naoPago}
-              className="p-btn p-btn-secundario min-h-14 px-6 text-lg"
-            >
-              Não pago no dia
-            </button>
-            <button
-              type="button"
-              disabled={ocupado || taxa === null || !presentes.length || !quem}
-              onClick={pagar}
-              className="p-btn p-btn-primario min-h-14 px-8 text-lg"
-            >
-              {ocupado ? "Aguarde…" : "Caixinha pago no dia"}
-            </button>
-          </div>
+          <button
+            type="button"
+            disabled={ocupado || fechando || !presentes.length || !quem}
+            onClick={fechar}
+            className="p-btn p-btn-primario min-h-14 px-8 text-lg"
+          >
+            {fechando ? "Fechando…" : `Fechar caixinha do ${nomeTurno}`}
+          </button>
         </section>
       )}
     </div>

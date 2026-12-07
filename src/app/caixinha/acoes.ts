@@ -859,26 +859,35 @@ const ENCERRADO = "Este turno já foi encerrado. Para mudar alguma coisa, fale c
  * de quem já está marcado não muda (ajuste fino é só na tela da Caixinha).
  */
 export async function acaoPcPresenca(data: string, turno: string, pessoa: string, presente: boolean): Promise<Resultado> {
-  const agora = await turnoDoPc();
+  // as leituras que não dependem umas das outras vão juntas: cada uma em fila
+  // era mais uma espera no toque do PC (07/12/2026)
+  const [nome, agora, equipe, ajustes] = await Promise.all([
+    quemNoPc(),
+    turnoDoPc(),
+    lerEquipe(),
+    presente ? lerAjustes() : null,
+  ]);
+  if (!nome) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  // o turno do PC nunca é um já fechado: fechado no meio, a tela passa para o seguinte
   if (data !== agora.data || turno !== agora.turno) {
     revalidatePath("/caixinha-turno");
     return { ok: false, mensagem: MUDOU_O_TURNO };
   }
-  const p = (await lerEquipe()).find((x) => x.id === pessoa && x.ativo);
+  const p = equipe.find((x) => x.id === pessoa && x.ativo);
   if (!p) return { ok: false, mensagem: "Essa pessoa não está na equipe." };
   const t = agora.turno;
-  if ((await lerDia(agora.data)).turnos[t].encerrado) {
-    revalidatePath("/caixinha-turno");
-    return { ok: false, mensagem: ENCERRADO };
-  }
   // freelancer padrão já entra com a diária
-  const diaria = presente && p.freelancerPadrao ? (await lerAjustes()).diaria : 0;
+  const diaria = p.freelancerPadrao && ajustes ? ajustes.diaria : 0;
   let paga = false;
+  let encerrado = false;
   const r = await mexerNoDia(
     agora.data,
     (dia) => {
       // encerrado entre a leitura acima e a gravação: não mexe
-      if (dia.turnos[t].encerrado) return dia;
+      if (dia.turnos[t].encerrado) {
+        encerrado = true;
+        return dia;
+      }
       const lista = dia.turnos[t].presencas;
       const atual = lista.find((x) => x.id === pessoa);
       if (presente === Boolean(atual)) return dia;
@@ -892,9 +901,11 @@ export async function acaoPcPresenca(data: string, turno: string, pessoa: string
       return { ...dia, turnos: { ...dia.turnos, [t]: { ...dia.turnos[t], presencas: nova } } };
     },
     t,
-    quemNoPc,
+    async () => nome,
   );
-  return r.ok && paga ? { ok: false, mensagem: DIARIA_PAGA_PC } : r;
+  if (!r.ok) return r;
+  if (encerrado) return { ok: false, mensagem: ENCERRADO };
+  return paga ? { ok: false, mensagem: DIARIA_PAGA_PC } : r;
 }
 
 /**
@@ -903,16 +914,21 @@ export async function acaoPcPresenca(data: string, turno: string, pessoa: string
  * pelo gestor e a diária já paga não mudam por aqui.
  */
 export async function acaoPcDiaria(data: string, turno: string, pessoa: string, ligada: boolean): Promise<Resultado> {
-  if (!(await quemNoPc())) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
-  const agora = await turnoDoPc();
+  const [nome, agora, equipe, ajustes] = await Promise.all([
+    quemNoPc(),
+    turnoDoPc(),
+    lerEquipe(),
+    ligada ? lerAjustes() : null,
+  ]);
+  if (!nome) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
   if (data !== agora.data || turno !== agora.turno) {
     revalidatePath("/caixinha-turno");
     return { ok: false, mensagem: MUDOU_O_TURNO };
   }
-  if (!(await lerEquipe()).some((x) => x.id === pessoa && x.ativo))
-    return { ok: false, mensagem: "Essa pessoa não está na equipe." };
+  if (!equipe.some((x) => x.id === pessoa && x.ativo)) return { ok: false, mensagem: "Essa pessoa não está na equipe." };
   const t = agora.turno;
-  const valor = ligada ? (await lerAjustes()).diaria : null;
+  // lido só quando a diária vai ser ligada
+  const valor = ajustes ? ajustes.diaria : null;
   let deu = "ok" as DeuDiaria;
   let encerrado = false;
   const r = await mexerNoDia(
@@ -927,7 +943,7 @@ export async function acaoPcDiaria(data: string, turno: string, pessoa: string, 
       return m.dia;
     },
     t,
-    quemNoPc,
+    async () => nome,
   );
   if (!r.ok) return r;
   if (encerrado) return { ok: false, mensagem: ENCERRADO };
@@ -947,37 +963,22 @@ async function responsavelNoPc(escolhido: string): Promise<string | null> {
 
 const ESCOLHA_O_NOME = "Escolha o seu nome em \"Quem está fechando\" antes de continuar.";
 
-/** Fecha e paga o turno de agora pelo PC do restaurante, no nome de quem escolheu. */
-export async function acaoPcPagarTurno(data: string, turno: string, responsavel: string): Promise<Resultado> {
-  if (!(await quemNoPc())) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
-  const nome = await responsavelNoPc(responsavel);
-  if (!nome) return { ok: false, mensagem: ESCOLHA_O_NOME };
-  const agora = await turnoDoPc();
-  if (data !== agora.data || turno !== agora.turno) {
-    revalidatePath("/caixinha-turno");
-    return { ok: false, mensagem: MUDOU_O_TURNO };
-  }
-  // encerrado sem pagar: quem paga agora é o Bruno, na Caixinha
-  if ((await lerDia(agora.data)).turnos[agora.turno].encerrado) return { ok: false, mensagem: ENCERRADO };
-  return fecharTurno(nome, agora.data, agora.turno);
-}
-
 /**
- * "Não pago no dia": encerra o turno de agora pelo PC sem pagar. As presenças
- * ficam como estão e o turno fica a pagar na Caixinha do Bruno.
+ * "Fechar caixinha" no PC: fecha o turno de agora sem pagar (Bruno,
+ * 07/12/2026: o PC não paga mais no dia). As presenças ficam como estão e o
+ * turno fica a pagar na Caixinha do gestor.
  */
 export async function acaoPcNaoPago(data: string, turno: string, responsavel: string): Promise<Resultado> {
-  if (!(await quemNoPc())) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
-  const nome = await responsavelNoPc(responsavel);
+  const [quemFecha, nome, agora] = await Promise.all([quemNoPc(), responsavelNoPc(responsavel), turnoDoPc()]);
+  if (!quemFecha) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
   if (!nome) return { ok: false, mensagem: ESCOLHA_O_NOME };
-  const agora = await turnoDoPc();
   if (data !== agora.data || turno !== agora.turno) {
     revalidatePath("/caixinha-turno");
     return { ok: false, mensagem: MUDOU_O_TURNO };
   }
   const t = agora.turno;
   // a taxa que aparecia na tela (e o corte do delivery), para o aviso de quanto cada um tem a receber
-  const turnoLido = (await lerDia(agora.data)).turnos[t];
+  const turnoLido = agora.dia.turnos[t];
   const manual = turnoLido.taxaManual;
   const tk = manual === null ? (await taxasDoPeriodo([agora.data])).get(agora.data) : undefined;
   const taxa = manual ?? (tk?.ok ? tk.taxa[t] : null);
@@ -1004,13 +1005,13 @@ export async function acaoPcNaoPago(data: string, turno: string, responsavel: st
       return { ...dia, turnos: { ...dia.turnos, [t]: { ...dia.turnos[t], encerrado } } };
     },
     t,
-    quemNoPc,
+    async () => quemFecha,
   );
   if (!r.ok) return r;
   if (jaEstava) return { ok: false, mensagem: ENCERRADO };
-  if (vazio) return { ok: false, mensagem: "Marque quem trabalhou antes de encerrar." };
+  if (vazio) return { ok: false, mensagem: "Marque quem trabalhou antes de fechar." };
   avisarNaoPagoDepois(agora.data, [t], nome);
-  return { ok: true, mensagem: `${ROTULO_TURNO[t]} encerrado sem pagamento. Fica a pagar pelo Bruno.` };
+  return { ok: true, mensagem: `Caixinha do ${ROTULO_TURNO[t].toLowerCase()} fechado. Fica a pagar pelo Bruno.` };
 }
 
 /**

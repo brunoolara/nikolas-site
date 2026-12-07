@@ -3,8 +3,9 @@
 // 17h59 e às 01h59, ou assim que o turno é fechado: lib/caixinha/turno-pc.ts):
 // quem trabalhou, a taxa da Takeat menos os 5%
 // da casa e quanto cada um recebe. Quem está no PC marca a presença (cada um
-// entra com o % padrão dele) e pode fechar e pagar o turno. Taxa digitada,
-// % diferente, consumo, outros dias e reabrir ficam só na Caixinha do Bruno.
+// entra com o % padrão dele) e fecha o caixinha do turno sem pagar: o gestor
+// paga depois (Bruno, 07/12/2026). Taxa digitada, % diferente, consumo,
+// outros dias e reabrir ficam só na Caixinha do Bruno.
 // "Freelancer neste turno" (07/12/2026) liga a diária de quem está marcado,
 // mas o valor da diária nunca chega a esta tela: vai só sim ou não.
 
@@ -27,7 +28,14 @@ export default async function CaixinhaDoTurno() {
   const { sessao, liberado } = await exigir("caixinha-turno");
   if (!liberado) return null;
 
-  const [{ data, turno, dia }, equipe, estado] = await Promise.all([turnoDoPc(), lerEquipe(), lerEstado()]);
+  // tudo de uma vez: cada leitura em fila é mais uma espera no toque do PC
+  const lendoEquipe = lerEquipe();
+  const [{ data, turno, dia }, equipe, estado, nomes] = await Promise.all([
+    turnoDoPc(),
+    lendoEquipe,
+    lerEstado(),
+    responsaveis(sessao.usuario, lendoEquipe),
+  ]);
   const tp = dia.turnoPago;
   const pagoNoTurno = tp?.turno === turno ? tp : null;
   const pagamentoId = pagoNoTurno?.pagamento ?? dia.fechamento?.pagamento ?? null;
@@ -93,6 +101,7 @@ export default async function CaixinhaDoTurno() {
         recebe: recebe.get(p.id)?.valor ?? partes.get(p.id) ?? 0,
         descontou: recebe.get(p.id)?.descontou ?? false,
         freelancer: Boolean(p.freelancer),
+        freelancerPadrao: Boolean(p.freelancerPadrao),
         freelancerNoTurno: Boolean(presenca?.diaria),
         diariaPaga: Boolean(presenca?.diariaPaga),
       };
@@ -103,7 +112,7 @@ export default async function CaixinhaDoTurno() {
     <div className="mx-auto max-w-5xl px-4 py-8 sm:py-10">
       <Cabecalho
         titulo="Caixinha do turno"
-        descricao="Marque quem trabalhou neste turno. No fim, marque se o caixinha foi pago no dia ou não."
+        descricao="Marque quem trabalhou neste turno. No fim, escolha o seu nome e toque em “Fechar caixinha”."
         acoes={<AutoAtualizar lidoEm={new Date().toISOString()} />}
       />
       <Tela
@@ -116,7 +125,7 @@ export default async function CaixinhaDoTurno() {
         pessoas={pessoas}
         pago={pago ? { em: hora(pago.em), por: pago.por } : null}
         encerrado={encerrado ? { em: hora(encerrado.em), por: encerrado.por } : null}
-        responsaveis={pago || encerrado ? [] : await responsaveis(sessao.usuario)}
+        responsaveis={pago || encerrado ? [] : nomes}
       />
     </div>
   );

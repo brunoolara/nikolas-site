@@ -7,9 +7,11 @@
 import "server-only";
 import { lerUsuarios } from "@/lib/acessos/usuarios";
 import { lerEquipe } from "./armazem";
+import type { Pessoa } from "./tipos";
 
-export async function responsaveis(usuarioDoPc: string): Promise<string[]> {
-  const [equipe, usuarios] = await Promise.all([lerEquipe(), lerUsuarios()]);
+/** `equipeLida`: a leitura que a tela já fez (ou está fazendo), para não ler de novo. */
+export async function responsaveis(usuarioDoPc: string, equipeLida?: Pessoa[] | Promise<Pessoa[]>): Promise<string[]> {
+  const [equipe, usuarios] = await Promise.all([equipeLida ?? lerEquipe(), lerUsuarios()]);
   const nomes = [
     ...equipe.filter((p) => p.ativo).map((p) => p.nome),
     ...usuarios.filter((u) => u.ativo && u.usuario !== usuarioDoPc).map((u) => u.nome),

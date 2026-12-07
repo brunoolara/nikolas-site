@@ -14,7 +14,8 @@ export default function AutoAtualizar({ lidoEm }: { lidoEm: string }) {
 
   useEffect(() => {
     const tique = setInterval(() => setAgora(Date.now()), 15_000);
-    const refazer = setInterval(() => iniciar(() => router.refresh()), 60_000);
+    // aba escondida não redesenha (o PC fica aberto a noite toda); ao voltar, redesenha na hora
+    const refazer = setInterval(() => document.visibilityState === "visible" && iniciar(() => router.refresh()), 60_000);
     const aoVoltar = () => document.visibilityState === "visible" && iniciar(() => router.refresh());
     document.addEventListener("visibilitychange", aoVoltar);
     return () => {
