@@ -30,6 +30,14 @@
 //   mudar) na taxa toda e no adicional. O freelancer fica cadastrado como
 //   pessoa desativada com `freelancer`, para não aparecer na lista do dia a
 //   dia nem no PC, e volta com o mesmo cadastro se trabalhar de novo.
+// - Diária (Bruno, 07/12/2026): quem trabalha um turno como freelancer,
+//   seja de fora ou da equipe num dia extra, ganha a diária daquele turno
+//   (almoço e jantar no mesmo dia = duas diárias). É dinheiro da casa e não
+//   entra na caixinha: não sai da taxa, não muda a parte de ninguém, o
+//   consumo não desconta dela e o pagamento da caixinha não a inclui. O
+//   gestor paga as diárias à parte, na aba Diárias. O PC liga e desliga
+//   "Freelancer" no turno, mas nunca mostra o valor. O valor fica gravado
+//   na presença ao ligar: mudar o valor da diária não mexe no que passou.
 //
 // Sem código de servidor aqui: as telas do navegador também usam.
 
@@ -54,6 +62,8 @@ export type Pessoa = {
   pix?: ChavePix & { em: string; por: string };
   /** Freelancer: lançado pelo gestor num turno, sempre com `ativo` false. */
   freelancer?: true;
+  /** Da equipe, mas sempre trabalha como freelancer: ao ser marcada num turno, já entra com a diária. */
+  freelancerPadrao?: true;
 };
 
 /** 0 = domingo, 6 = sábado. */
@@ -95,8 +105,15 @@ export function turnoAgora(agora = new Date()): { data: string; turno: Turno } {
   return { data, turno: minutos >= VIRADA_JANTAR ? "jantar" : "almoco" };
 }
 
-/** Quem trabalhou no turno e com quanto da parte (1 a 100). */
-export type Presenca = { id: string; pct: number };
+/**
+ * Quem trabalhou no turno e com quanto da parte (1 a 100). `diaria`: o valor
+ * da diária, se trabalhou como freelancer no turno (gravado ao ligar);
+ * `diariaPaga`: quando o gestor marcou a diária como paga.
+ */
+export type Presenca = { id: string; pct: number; diaria?: number; diariaPaga?: { em: string; por: string } };
+
+/** Valor da diária quando ninguém mudou na Equipe (Bruno, 07/12/2026). */
+export const DIARIA_PADRAO = 90;
 
 /** O % do delivery. */
 export const PCT_DELIVERY = 50;

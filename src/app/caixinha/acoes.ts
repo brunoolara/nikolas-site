@@ -30,6 +30,8 @@ import {
   gravarEstado,
   gravarPagamento,
   gravarPixDe,
+  gravarValorDiaria,
+  lerAjustes,
   lerDia,
   lerEquipe,
   lerEstado,
@@ -47,6 +49,7 @@ import {
   PAGAMENTO_ID,
   partesDoDia,
   pctPadrao,
+  reais,
   ROTULO_TURNO,
   somarPagamento,
   TURNOS,
@@ -57,6 +60,7 @@ import {
   type Estado,
   type ParteDia,
   type Pessoa,
+  type Presenca,
   type Turno,
 } from "@/lib/caixinha/tipos";
 
@@ -164,25 +168,200 @@ async function mexerNoDia(
   }
 }
 
+// ---------------------------------------------------------------- diária
+// A diária é da casa e não entra na caixinha (Bruno, 07/12/2026): liga e
+// desliga mesmo com o turno ou o dia da caixinha já pagos. Só a diária que o
+// gestor já marcou como paga (aba Diárias) fica travada.
+
+const DIARIA_PAGA = "A diária dessa pessoa neste turno já foi paga. Para mudar, desfaça o pagamento na aba Diárias.";
+const DIARIA_PAGA_PC = "A diária dessa pessoa já foi paga. Para mudar, fale com o Bruno.";
+
+type DeuDiaria = "ok" | "fora" | "paga";
+
+const resultadoDiaria = (deu: DeuDiaria, paga: string): Resultado =>
+  deu === "ok"
+    ? { ok: true, mensagem: "" }
+    : { ok: false, mensagem: deu === "paga" ? paga : "Marque a pessoa no turno antes." };
+
+/** A presença nova; com `diaria` (freelancer padrão), já com a diária. */
+const novaPresenca = (id: string, pct: number, diaria: number): Presenca => (diaria ? { id, pct, diaria } : { id, pct });
+
+/** O valor da diária para quem é freelancer padrão; 0 para os outros. */
+async function diariaPadraoDe(pessoa: string): Promise<number> {
+  const p = (await lerEquipe()).find((x) => x.id === pessoa);
+  return p?.freelancerPadrao ? (await lerAjustes()).diaria : 0;
+}
+
+/** Liga (com o valor) ou desliga (null) a diária de quem está no turno. A já ligada não muda de valor. */
+function mudarDiaria(dia: Dia, turno: Turno, pessoa: string, valor: number | null): { dia: Dia; deu: DeuDiaria } {
+  const lista = dia.turnos[turno].presencas;
+  const atual = lista.find((p) => p.id === pessoa);
+  if (!atual) return { dia, deu: "fora" };
+  if (atual.diariaPaga) return { dia, deu: "paga" };
+  if (valor ? atual.diaria : !atual.diaria) return { dia, deu: "ok" };
+  const nova = lista.map((p) => {
+    if (p.id !== pessoa) return p;
+    const copia = { ...p };
+    if (valor) copia.diaria = valor;
+    else delete copia.diaria;
+    return copia;
+  });
+  return { dia: { ...dia, turnos: { ...dia.turnos, [turno]: { ...dia.turnos[turno], presencas: nova } } }, deu: "ok" };
+}
+
 /** Marca, muda o % ou (com pct null) tira alguém do turno. */
 export async function acaoPresenca(data: string, turno: string, pessoa: string, pct: number | null) {
   if (!turnoValido(turno)) return { ok: false, mensagem: "Turno inválido." };
   if (pct !== null && !(Number.isFinite(pct) && pct >= 1 && pct <= 100))
     return { ok: false, mensagem: "O % vai de 1 a 100." };
-  return mexerNoDia(data, (dia) => {
+  const diaria = pct !== null ? await diariaPadraoDe(pessoa) : 0;
+  let paga = false;
+  const r = await mexerNoDia(data, (dia) => {
+    const antes = dia.turnos[turno].presencas.find((p) => p.id === pessoa);
+    // desmarcar tira a diária, menos a já paga
+    if (pct === null && antes?.diariaPaga) {
+      paga = true;
+      return dia;
+    }
     const lista = dia.turnos[turno].presencas.filter((p) => p.id !== pessoa);
-    if (pct !== null) lista.push({ id: pessoa, pct: Math.round(pct) });
+    // mudar o % não mexe na diária
+    if (pct !== null) lista.push(antes ? { ...antes, pct: Math.round(pct) } : novaPresenca(pessoa, Math.round(pct), diaria));
     return { ...dia, turnos: { ...dia.turnos, [turno]: { ...dia.turnos[turno], presencas: lista } } };
   }, turno);
+  return r.ok && paga ? { ok: false, mensagem: DIARIA_PAGA } : r;
+}
+
+/** Liga ou desliga a diária de quem está marcado no turno (Caixinha dos gestores). */
+export async function acaoDiaria(data: string, turno: string, pessoa: string, ligada: boolean): Promise<Resultado> {
+  if (!(await quem())) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  if (!DATA.test(data) || !turnoValido(turno)) return { ok: false, mensagem: "Turno inválido." };
+  const valor = ligada ? (await lerAjustes()).diaria : null;
+  let deu = "ok" as DeuDiaria;
+  try {
+    await atualizarDia(data, (dia) => {
+      const m = mudarDiaria(dia, turno, pessoa, valor);
+      deu = m.deu;
+      return m.dia;
+    });
+  } catch (erro) {
+    console.error("caixinha: falha ao gravar a diária", erro);
+    return { ok: false, mensagem: FALHA };
+  }
+  revalidatePath("/caixinha", "layout");
+  revalidatePath("/caixinha-turno");
+  return resultadoDiaria(deu, DIARIA_PAGA);
+}
+
+/** "AAAA-MM-DD:almoco": um turno de um dia, nas ações das diárias. */
+const ITEM_DIARIA = /^(\d{4}-\d{2}-\d{2}):(almoco|jantar)$/;
+
+/** Os turnos pedidos, por dia (null se algum veio errado). */
+function turnosPorDia(itens: string[]): Map<string, Turno[]> | null {
+  if (!itens.length || itens.length > 400) return null;
+  const mapa = new Map<string, Turno[]>();
+  for (const i of itens) {
+    const m = ITEM_DIARIA.exec(i);
+    if (!m) return null;
+    mapa.set(m[1], [...(mapa.get(m[1]) ?? []), m[2] as Turno]);
+  }
+  return mapa;
+}
+
+/**
+ * Passa por cada diária da pessoa nos turnos pedidos e troca as que `mudar`
+ * aceitar (devolve a presença nova, ou null para deixar como está). Conta o
+ * que mudou; a conta recomeça se a gravação for repetida.
+ */
+async function mexerNasDiarias(
+  pessoa: string,
+  itens: string[],
+  mudar: (p: Presenca & { diaria: number }) => Presenca | null,
+): Promise<{ quantas: number; total: number } | null> {
+  const dias = turnosPorDia(itens);
+  if (!dias) return null;
+  let quantas = 0;
+  let total = 0;
+  for (const [data, turnos] of dias) {
+    let n = 0;
+    let v = 0;
+    await atualizarDia(data, (dia) => {
+      n = 0;
+      v = 0;
+      const novo: Dia = { ...dia, turnos: { ...dia.turnos } };
+      for (const t of turnos)
+        novo.turnos[t] = {
+          ...dia.turnos[t],
+          presencas: dia.turnos[t].presencas.map((p) => {
+            const trocada = p.id === pessoa && p.diaria ? mudar({ ...p, diaria: p.diaria }) : null;
+            if (!trocada) return p;
+            n += 1;
+            v += p.diaria ?? 0;
+            return trocada;
+          }),
+        };
+      return n ? novo : dia;
+    });
+    quantas += n;
+    total += v;
+  }
+  return { quantas, total: arredondar(total) };
+}
+
+const qtasDiarias = (n: number) => (n === 1 ? "1 diária" : `${n} diárias`);
+
+/**
+ * "Paguei" na aba Diárias: marca como pagas as diárias da pessoa nos turnos
+ * pedidos. Só as que ainda têm diária e não foram pagas; todas levam o mesmo
+ * momento, que é o que o "Desfazer" usa para achar este pagamento.
+ */
+export async function acaoPagarDiarias(pessoa: string, itens: string[]): Promise<Resultado> {
+  const por = await quem();
+  if (!por) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  const em = new Date().toISOString();
+  try {
+    const r = await mexerNasDiarias(pessoa, itens, (p) => (p.diariaPaga ? null : { ...p, diariaPaga: { em, por } }));
+    if (!r) return { ok: false, mensagem: "Pedido inválido." };
+    revalidatePath("/caixinha", "layout");
+    if (!r.quantas) return { ok: false, mensagem: "Essas diárias já estavam pagas ou foram tiradas. A tela foi atualizada." };
+    return { ok: true, mensagem: `${qtasDiarias(r.quantas)} de ${reais(r.total)} ${r.quantas === 1 ? "marcada como paga" : "marcadas como pagas"}.` };
+  } catch (erro) {
+    console.error("caixinha: falha ao marcar as diárias como pagas", erro);
+    revalidatePath("/caixinha", "layout");
+    return { ok: false, mensagem: `${FALHA} Confira na tela o que ficou marcado.` };
+  }
+}
+
+/** Desfaz um "Paguei": as diárias daquele momento voltam a ficar a pagar. */
+export async function acaoDesfazerDiarias(pessoa: string, em: string, itens: string[]): Promise<Resultado> {
+  if (!(await quem())) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  try {
+    const r = await mexerNasDiarias(pessoa, itens, (p) => {
+      if (p.diariaPaga?.em !== em) return null;
+      const copia = { ...p };
+      delete copia.diariaPaga;
+      return copia;
+    });
+    if (!r) return { ok: false, mensagem: "Pedido inválido." };
+    revalidatePath("/caixinha", "layout");
+    if (!r.quantas) return { ok: false, mensagem: "Esse pagamento já tinha sido desfeito. A tela foi atualizada." };
+    return { ok: true, mensagem: `Desfeito: ${qtasDiarias(r.quantas)} voltaram a ficar a pagar.` };
+  } catch (erro) {
+    console.error("caixinha: falha ao desfazer o pagamento das diárias", erro);
+    revalidatePath("/caixinha", "layout");
+    return { ok: false, mensagem: `${FALHA} Confira na tela o que ficou marcado.` };
+  }
 }
 
 /** Põe no turno todos os ativos que ainda não estão, cada um com o % padrão dele. */
 export async function acaoTodosPresentes(data: string, turno: string) {
   if (!turnoValido(turno)) return { ok: false, mensagem: "Turno inválido." };
   const equipe = (await lerEquipe()).filter((p) => p.ativo);
+  const diaria = equipe.some((p) => p.freelancerPadrao) ? (await lerAjustes()).diaria : 0;
   return mexerNoDia(data, (dia) => {
     const atuais = dia.turnos[turno].presencas;
-    const novos = equipe.filter((p) => !atuais.some((a) => a.id === p.id)).map((p) => ({ id: p.id, pct: pctPadrao(p, data) }));
+    const novos = equipe
+      .filter((p) => !atuais.some((a) => a.id === p.id))
+      .map((p) => novaPresenca(p.id, pctPadrao(p, data), p.freelancerPadrao ? diaria : 0));
     return {
       ...dia,
       turnos: { ...dia.turnos, [turno]: { ...dia.turnos[turno], presencas: [...atuais, ...novos] } },
@@ -213,8 +392,9 @@ export async function acaoAdicional(data: string, turno: string, valor: number |
 }
 
 /**
- * Põe um freelancer no turno, com 100%. Quem já trabalhou como freelancer
- * volta com o mesmo cadastro (mesmo nome); nome de alguém da equipe é recusado.
+ * Põe um freelancer no turno, com 100% e a diária ligada (dá para desligar).
+ * Quem já trabalhou como freelancer volta com o mesmo cadastro (mesmo nome);
+ * nome de alguém da equipe é recusado.
  */
 export async function acaoFreelancer(data: string, turno: string, nome: string): Promise<Resultado> {
   if (!turnoValido(turno)) return { ok: false, mensagem: "Turno inválido." };
@@ -234,10 +414,12 @@ export async function acaoFreelancer(data: string, turno: string, nome: string):
       id = equipe.find(mesmo)!.id;
     }
     const pessoa = id;
+    const { diaria } = await lerAjustes();
     return mexerNoDia(data, (dia) => {
       const lista = dia.turnos[turno].presencas;
       if (lista.some((p) => p.id === pessoa)) return dia;
-      return { ...dia, turnos: { ...dia.turnos, [turno]: { ...dia.turnos[turno], presencas: [...lista, { id: pessoa, pct: 100 }] } } };
+      const nova = [...lista, { id: pessoa, pct: 100, diaria }];
+      return { ...dia, turnos: { ...dia.turnos, [turno]: { ...dia.turnos[turno], presencas: nova } } };
     }, turno);
   } catch (erro) {
     console.error("caixinha: falha ao gravar o freelancer", erro);
@@ -609,7 +791,7 @@ const pctValido = (v: number | null | undefined) => v == null || (Number.isInteg
 
 export async function acaoAlterarPessoa(
   id: string,
-  mudanca: { nome?: string; ativo?: boolean; parte?: number | null; parteDomingo?: number | null },
+  mudanca: { nome?: string; ativo?: boolean; parte?: number | null; parteDomingo?: number | null; freelancerPadrao?: boolean },
 ): Promise<Resultado> {
   if (!(await quem())) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
   const nome = mudanca.nome?.trim().replace(/\s+/g, " ");
@@ -627,11 +809,21 @@ export async function acaoAlterarPessoa(
     }
     return novo;
   };
+  // freelancer padrão: ao ser marcada num turno, já entra com a diária
+  const comFreela = (p: Pessoa): Pessoa => {
+    if (mudanca.freelancerPadrao === undefined) return p;
+    const novo = { ...p };
+    if (mudanca.freelancerPadrao) novo.freelancerPadrao = true;
+    else delete novo.freelancerPadrao;
+    return novo;
+  };
   try {
     await atualizarEquipe((equipe) =>
       equipe.map((p) =>
         p.id === id
-          ? comParte({ ...p, ...(nome ? { nome } : {}), ...(mudanca.ativo !== undefined ? { ativo: mudanca.ativo } : {}) })
+          ? comFreela(
+              comParte({ ...p, ...(nome ? { nome } : {}), ...(mudanca.ativo !== undefined ? { ativo: mudanca.ativo } : {}) }),
+            )
           : p,
       ),
     );
@@ -639,6 +831,20 @@ export async function acaoAlterarPessoa(
     return { ok: true, mensagem: "Salvo." };
   } catch (erro) {
     console.error("caixinha: falha ao gravar a equipe", erro);
+    return { ok: false, mensagem: FALHA };
+  }
+}
+
+/** Muda o valor da diária. Vale para as diárias ligadas daqui em diante; as já ligadas ficam como estão. */
+export async function acaoValorDiaria(valor: number): Promise<Resultado> {
+  if (!(await quem())) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  if (!(Number.isFinite(valor) && valor > 0 && valor <= 10000)) return { ok: false, mensagem: "Valor inválido." };
+  try {
+    await gravarValorDiaria(arredondar(valor));
+    revalidatePath("/caixinha", "layout");
+    return { ok: true, mensagem: "Valor da diária salvo. Vale para as diárias ligadas daqui em diante." };
+  } catch (erro) {
+    console.error("caixinha: falha ao gravar o valor da diária", erro);
     return { ok: false, mensagem: FALHA };
   }
 }
@@ -665,20 +871,67 @@ export async function acaoPcPresenca(data: string, turno: string, pessoa: string
     revalidatePath("/caixinha-turno");
     return { ok: false, mensagem: ENCERRADO };
   }
-  return mexerNoDia(
+  // freelancer padrão já entra com a diária
+  const diaria = presente && p.freelancerPadrao ? (await lerAjustes()).diaria : 0;
+  let paga = false;
+  const r = await mexerNoDia(
     agora.data,
     (dia) => {
       // encerrado entre a leitura acima e a gravação: não mexe
       if (dia.turnos[t].encerrado) return dia;
       const lista = dia.turnos[t].presencas;
-      const tem = lista.some((x) => x.id === pessoa);
-      if (presente === tem) return dia;
-      const nova = presente ? [...lista, { id: pessoa, pct: pctPadrao(p, agora.data) }] : lista.filter((x) => x.id !== pessoa);
+      const atual = lista.find((x) => x.id === pessoa);
+      if (presente === Boolean(atual)) return dia;
+      if (atual?.diariaPaga) {
+        paga = true;
+        return dia;
+      }
+      const nova = presente
+        ? [...lista, novaPresenca(pessoa, pctPadrao(p, agora.data), diaria)]
+        : lista.filter((x) => x.id !== pessoa);
       return { ...dia, turnos: { ...dia.turnos, [t]: { ...dia.turnos[t], presencas: nova } } };
     },
     t,
     quemNoPc,
   );
+  return r.ok && paga ? { ok: false, mensagem: DIARIA_PAGA_PC } : r;
+}
+
+/**
+ * "Freelancer" no PC: liga ou desliga a diária de quem está marcado no turno
+ * de agora. O PC nunca vê o valor (Bruno, 07/12/2026). O freelancer lançado
+ * pelo gestor e a diária já paga não mudam por aqui.
+ */
+export async function acaoPcDiaria(data: string, turno: string, pessoa: string, ligada: boolean): Promise<Resultado> {
+  if (!(await quemNoPc())) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  const agora = await turnoDoPc();
+  if (data !== agora.data || turno !== agora.turno) {
+    revalidatePath("/caixinha-turno");
+    return { ok: false, mensagem: MUDOU_O_TURNO };
+  }
+  if (!(await lerEquipe()).some((x) => x.id === pessoa && x.ativo))
+    return { ok: false, mensagem: "Essa pessoa não está na equipe." };
+  const t = agora.turno;
+  const valor = ligada ? (await lerAjustes()).diaria : null;
+  let deu = "ok" as DeuDiaria;
+  let encerrado = false;
+  const r = await mexerNoDia(
+    agora.data,
+    (dia) => {
+      if (dia.turnos[t].encerrado) {
+        encerrado = true;
+        return dia;
+      }
+      const m = mudarDiaria(dia, t, pessoa, valor);
+      deu = m.deu;
+      return m.dia;
+    },
+    t,
+    quemNoPc,
+  );
+  if (!r.ok) return r;
+  if (encerrado) return { ok: false, mensagem: ENCERRADO };
+  return resultadoDiaria(deu, DIARIA_PAGA_PC);
 }
 
 /**

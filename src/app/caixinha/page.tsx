@@ -8,7 +8,7 @@ import Link from "next/link";
 import Cabecalho from "@/components/painel/Cabecalho";
 import { exigir } from "@/lib/acessos/sessao";
 import { DATA, hoje, rotuloData, somarDias } from "@/lib/posts/tipos";
-import { lerDia, lerEquipe, lerEstado, lerPagamento } from "@/lib/caixinha/armazem";
+import { lerAjustes, lerDia, lerEquipe, lerEstado, lerPagamento } from "@/lib/caixinha/armazem";
 import { cortesDoDia, taxaDoDia } from "@/lib/caixinha/takeat";
 import {
   calcularDia,
@@ -45,7 +45,7 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
     return q.size ? `/caixinha?${q}` : "/caixinha";
   };
 
-  const [registro, equipe, estado] = await Promise.all([lerDia(data), lerEquipe(), lerEstado()]);
+  const [registro, equipe, estado, ajustes] = await Promise.all([lerDia(data), lerEquipe(), lerEstado(), lerAjustes()]);
   const fechado = registro.fechamento;
   // turno pago sozinho antes (fica registrado mesmo depois de o dia fechar)
   const tp = registro.turnoPago;
@@ -208,6 +208,7 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
                     por: registro.turnos[t].encerrado!.por,
                   }
             }
+            valorDiaria={ajustes.diaria}
           />
         ))}
       </div>

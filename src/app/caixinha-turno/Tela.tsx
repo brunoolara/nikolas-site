@@ -1,11 +1,13 @@
 "use client";
 
 // A tela do PC: um botão grande por pessoa (toca para marcar ou desmarcar),
-// a taxa do turno, quanto cada um recebe e o botão de fechar e pagar.
+// a taxa do turno, quanto cada um recebe e o botão de fechar e pagar. Embaixo
+// de quem está marcado, "Freelancer neste turno" liga ou desliga a diária,
+// sem mostrar o valor (só os gestores veem, na Caixinha).
 
 import { useState, useTransition } from "react";
 import { PARTE_EQUIPE, PCT_DELIVERY, reais, ROTULO_TURNO, type Turno } from "@/lib/caixinha/tipos";
-import { acaoPcNaoPago, acaoPcPagarTurno, acaoPcPresenca } from "@/app/caixinha/acoes";
+import { acaoPcDiaria, acaoPcNaoPago, acaoPcPagarTurno, acaoPcPresenca } from "@/app/caixinha/acoes";
 
 export type PessoaTela = {
   id: string;
@@ -19,6 +21,10 @@ export type PessoaTela = {
   descontou: boolean;
   /** Lançado pelo gestor na Caixinha: aqui não se desmarca. */
   freelancer: boolean;
+  /** Trabalhou como freelancer neste turno (tem diária). O valor não vem para cá. */
+  freelancerNoTurno: boolean;
+  /** A diária já foi paga pelo gestor: aqui não muda. */
+  diariaPaga: boolean;
 };
 
 type Props = {
@@ -52,6 +58,13 @@ export default function Tela(props: Props) {
   function marcar(p: PessoaTela) {
     iniciar(async () => {
       const r = await acaoPcPresenca(data, turno, p.id, !p.presente);
+      setAviso(r.ok ? null : { ok: false, texto: r.mensagem });
+    });
+  }
+
+  function freela(p: PessoaTela) {
+    iniciar(async () => {
+      const r = await acaoPcDiaria(data, turno, p.id, !p.freelancerNoTurno);
       setAviso(r.ok ? null : { ok: false, texto: r.mensagem });
     });
   }
@@ -113,15 +126,18 @@ export default function Tela(props: Props) {
         </h2>
         <ul className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {(travado ? presentes : pessoas).map((p) => (
-            <li key={p.id}>
+            <li
+              key={p.id}
+              className={`overflow-hidden rounded-[var(--p-raio)] border-2 transition-colors duration-150 ${
+                p.presente ? "border-verde bg-verde/10" : `border-linha bg-white ${travado ? "" : "hover:border-verde/50"}`
+              }`}
+            >
               <button
                 type="button"
-                disabled={ocupado || travado || p.freelancer}
+                disabled={ocupado || travado || p.freelancer || p.diariaPaga}
                 onClick={() => marcar(p)}
                 aria-pressed={p.presente}
-                className={`flex min-h-20 w-full items-center gap-3 rounded-[var(--p-raio)] border-2 p-4 text-left transition-colors duration-150 disabled:cursor-default ${
-                  p.presente ? "border-verde bg-verde/10" : "border-linha bg-white hover:border-verde/50"
-                }`}
+                className="flex min-h-20 w-full items-center gap-3 p-4 text-left disabled:cursor-default"
               >
                 <span
                   className={`flex size-8 shrink-0 items-center justify-center rounded-full border-2 text-lg font-bold ${
@@ -148,6 +164,26 @@ export default function Tela(props: Props) {
                   </span>
                 ) : null}
               </button>
+              {/* o freelancer lançado na Caixinha já é freelancer: não tem o botão */}
+              {p.presente && !p.freelancer && (!travado || p.freelancerNoTurno) ? (
+                <div className="border-t border-verde/20 px-4 py-2">
+                  <button
+                    type="button"
+                    disabled={ocupado || travado || p.diariaPaga}
+                    onClick={() => freela(p)}
+                    aria-pressed={p.freelancerNoTurno}
+                    aria-label={`${p.nome} trabalhou como freelancer neste turno`}
+                    className={`inline-flex min-h-10 items-center gap-2 rounded-full border-2 px-3.5 text-sm font-semibold transition-colors duration-150 disabled:cursor-default ${
+                      p.freelancerNoTurno
+                        ? "border-verde bg-verde text-papel"
+                        : "border-linha bg-white text-cafe hover:border-verde/60 hover:text-verde"
+                    }`}
+                  >
+                    <span aria-hidden>{p.freelancerNoTurno ? "✓" : "+"}</span>
+                    Freelancer neste turno
+                  </button>
+                </div>
+              ) : null}
             </li>
           ))}
         </ul>

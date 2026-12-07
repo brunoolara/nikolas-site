@@ -5,6 +5,8 @@
 // da casa e quanto cada um recebe. Quem está no PC marca a presença (cada um
 // entra com o % padrão dele) e pode fechar e pagar o turno. Taxa digitada,
 // % diferente, consumo, outros dias e reabrir ficam só na Caixinha do Bruno.
+// "Freelancer neste turno" (07/12/2026) liga a diária de quem está marcado,
+// mas o valor da diária nunca chega a esta tela: vai só sim ou não.
 
 import Cabecalho from "@/components/painel/Cabecalho";
 import AutoAtualizar from "@/app/operacao/AutoAtualizar";
@@ -80,7 +82,8 @@ export default async function CaixinhaDoTurno() {
     .filter((p) => p.ativo || presencas.some((x) => x.id === p.id))
     .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"))
     .map((p) => {
-      const pct = presencas.find((x) => x.id === p.id)?.pct ?? null;
+      const presenca = presencas.find((x) => x.id === p.id);
+      const pct = presenca?.pct ?? null;
       return {
         id: p.id,
         nome: p.nome,
@@ -90,6 +93,8 @@ export default async function CaixinhaDoTurno() {
         recebe: recebe.get(p.id)?.valor ?? partes.get(p.id) ?? 0,
         descontou: recebe.get(p.id)?.descontou ?? false,
         freelancer: Boolean(p.freelancer),
+        freelancerNoTurno: Boolean(presenca?.diaria),
+        diariaPaga: Boolean(presenca?.diariaPaga),
       };
     });
 

@@ -1,14 +1,15 @@
-// As abas da Caixinha: o dia, o pagamento de vários dias, o relatório (só
-// dos donos) e a equipe.
+// As abas da Caixinha: o dia, o pagamento de vários dias, as diárias, o
+// relatório (só dos donos) e a equipe.
 
 import Link from "next/link";
 import Icone, { type NomeIcone } from "@/components/painel/Icone";
 
-type Aba = "dia" | "pagamento" | "relatorio" | "equipe";
+type Aba = "dia" | "pagamento" | "diarias" | "relatorio" | "equipe";
 
 const ABAS: { chave: Aba; href: string; nome: string; icone: NomeIcone; master?: boolean }[] = [
   { chave: "dia", href: "/caixinha", nome: "Dia", icone: "caixinha" },
   { chave: "pagamento", href: "/caixinha/pagamento", nome: "Pagar período", icone: "calendario" },
+  { chave: "diarias", href: "/caixinha/diarias", nome: "Diárias", icone: "contas" },
   { chave: "relatorio", href: "/caixinha/relatorio", nome: "Relatório", icone: "cmv", master: true },
   { chave: "equipe", href: "/caixinha/equipe", nome: "Equipe", icone: "equipe" },
 ];

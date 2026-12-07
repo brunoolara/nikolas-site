@@ -6,6 +6,7 @@
 // - caixinha/estado.json: saldos negativos, o último dia fechado e a lista
 //   de pagamentos.
 // - caixinha/pagamentos/INI_FIM.json: um pagamento de um ou mais dias.
+// - caixinha/ajustes.json: o valor da diária (sem o arquivo, DIARIA_PADRAO).
 //
 // Toda gravação relê o arquivo e regrava com ifMatch: se duas pessoas
 // mexerem ao mesmo tempo, a segunda relê e aplica a mudança por cima, e
@@ -14,7 +15,7 @@
 import "server-only";
 import { del, get, lerVarios, put } from "@/lib/loja";
 import { forte } from "@/lib/etag";
-import { diaVazio, type Dia, type Estado, type Pagamento, type Pessoa } from "./tipos";
+import { DIARIA_PADRAO, diaVazio, type Dia, type Estado, type Pagamento, type Pessoa } from "./tipos";
 import type { ChavePix } from "./pix";
 
 // Em desenvolvimento o site usa a mesma loja da Vercel; a pasta separada
@@ -22,6 +23,7 @@ import type { ChavePix } from "./pix";
 const PASTA = process.env.NODE_ENV === "production" ? "caixinha" : "caixinha-teste";
 const EQUIPE = `${PASTA}/equipe.json`;
 const ESTADO = `${PASTA}/estado.json`;
+const AJUSTES = `${PASTA}/ajustes.json`;
 const arquivoDia = (data: string) => `${PASTA}/dias/${data}.json`;
 const arquivoPagamento = (id: string) => `${PASTA}/pagamentos/${id}.json`;
 
@@ -71,6 +73,19 @@ export async function gravarPixDe(pessoa: string, pix: ChavePix | null, por: str
     }),
   );
   return achou;
+}
+
+/** Ajustes da Caixinha que o gestor muda na Equipe. */
+export type Ajustes = { diaria: number };
+
+export async function lerAjustes(): Promise<Ajustes> {
+  const v = (await ler<Partial<Ajustes>>(AJUSTES)).valor;
+  return { diaria: v?.diaria ?? DIARIA_PADRAO };
+}
+
+/** Muda o valor da diária para as que forem ligadas daqui em diante. */
+export function gravarValorDiaria(valor: number) {
+  return atualizar<Partial<Ajustes>>(AJUSTES, () => ({}), (a) => ({ ...a, diaria: valor }));
 }
 
 export async function lerDia(data: string): Promise<Dia> {

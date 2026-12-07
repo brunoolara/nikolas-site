@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { acaoAdicionarPessoa, acaoAlterarPessoa, acaoPixDaPessoa } from "../acoes";
+import { acaoAdicionarPessoa, acaoAlterarPessoa, acaoPixDaPessoa, acaoValorDiaria } from "../acoes";
 import EditorPix from "../EditorPix";
 
 type Pessoa = {
@@ -10,6 +10,8 @@ type Pessoa = {
   ativo: boolean;
   /** Lançado num turno pelo gestor; não tem parte padrão nem se desativa. */
   freelancer: boolean;
+  /** Da equipe, mas sempre trabalha como freelancer: entra no turno já com a diária. */
+  freelancerPadrao: boolean;
   /** % com que entra no turno (100 = parte cheia). */
   parte: number;
   /** % no domingo; null = o mesmo de todo dia. */
@@ -20,8 +22,12 @@ type Pessoa = {
 
 const OPCOES = [100, 75, 50, 25];
 
-export default function Equipe({ pessoas }: { pessoas: Pessoa[] }) {
+const emReais = (v: number) => v.toFixed(2).replace(".", ",");
+const numero = (texto: string) => Number(texto.replace(/\./g, "").replace(",", "."));
+
+export default function Equipe({ pessoas, valorDiaria }: { pessoas: Pessoa[]; valorDiaria: number }) {
   const [novo, setNovo] = useState("");
+  const [diaria, setDiaria] = useState(emReais(valorDiaria));
   const [editando, setEditando] = useState<{ id: string; nome: string } | null>(null);
   const [aviso, setAviso] = useState("");
   const [ocupado, iniciar] = useTransition();
@@ -59,6 +65,38 @@ export default function Equipe({ pessoas }: { pessoas: Pessoa[] }) {
         </button>
       </form>
       {aviso ? <p className="p-aviso p-aviso-info mt-3">{aviso}</p> : null}
+
+      <form
+        className="p-cartao mt-3 flex flex-wrap items-center gap-2 p-3 text-sm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          rodar(() => acaoValorDiaria(numero(diaria)));
+        }}
+      >
+        <label htmlFor="valor-diaria" className="font-semibold">
+          Diária de freelancer
+        </label>
+        <span className="flex items-center gap-1.5">
+          <span className="text-cafe">R$</span>
+          <input
+            id="valor-diaria"
+            inputMode="decimal"
+            value={diaria}
+            onChange={(e) => setDiaria(e.target.value)}
+            className="p-campo w-28 text-right tabular-nums"
+          />
+        </span>
+        <button
+          type="submit"
+          disabled={ocupado || numero(diaria) === valorDiaria}
+          className="p-btn p-btn-secundario p-btn-sm"
+        >
+          Salvar
+        </button>
+        <span className="basis-full text-xs text-cafe">
+          Por turno. É o valor que entra quando a diária é ligada no turno; as já ligadas ficam como estão. Quem tem “Sempre freelancer” já entra no turno com a diária.
+        </span>
+      </form>
 
       <ul className="mt-4 grid gap-2">
         {pessoas.length ? (
@@ -138,6 +176,16 @@ export default function Equipe({ pessoas }: { pessoas: Pessoa[] }) {
                           </option>
                         ))}
                       </select>
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-1.5" title="Ao ser marcada num turno, já entra como freelancer, com a diária">
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-[var(--color-verde)]"
+                        checked={p.freelancerPadrao}
+                        disabled={ocupado}
+                        onChange={(e) => rodar(() => acaoAlterarPessoa(p.id, { freelancerPadrao: e.target.checked }))}
+                      />
+                      Sempre freelancer
                     </label>
                   </span>
                   )}

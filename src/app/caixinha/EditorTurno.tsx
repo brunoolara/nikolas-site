@@ -2,13 +2,16 @@
 
 // Um turno do dia: a taxa (da Takeat ou digitada) e quem trabalhou, com o %
 // de cada um. Cada mudança grava na hora; o % grava quando sai do campo.
-// As exceções (valor adicional e freelancer) só existem aqui, na Caixinha dos
-// gestores; a tela do PC não tem como lançar.
+// O valor adicional e o freelancer de fora só existem aqui, na Caixinha dos
+// gestores. A diária também se liga no PC ("Freelancer"), mas o valor só
+// aparece aqui; ela é paga à parte, na aba Diárias, e por isso muda mesmo com
+// o turno da caixinha já pago (só a diária já paga fica travada).
 
 import { useState, useTransition } from "react";
 import { paraAEquipe, reais, ROTULO_TURNO, type Adicional, type Presenca, type Turno } from "@/lib/caixinha/tipos";
 import {
   acaoAdicional,
+  acaoDiaria,
   acaoFreelancer,
   acaoLiberarNoPc,
   acaoPresenca,
@@ -30,12 +33,15 @@ type Props = {
   partes: Record<string, number>;
   /** Marcado "Não pago no dia" (no PC ou na Caixinha); `em` já vem como "às 14:30". */
   encerrado: { em: string; por: string } | null;
+  /** O valor da diária de agora (o que entra ao ligar). */
+  valorDiaria: number;
 };
 
 const numero = (texto: string) => Number(texto.replace(/\./g, "").replace(",", "."));
 
 export default function EditorTurno(props: Props) {
-  const { data, turno, fechado, pessoas, presencas, taxa, taxaManual, adicional, takeat, partes, encerrado } = props;
+  const { data, turno, fechado, pessoas, presencas, taxa, taxaManual, adicional, takeat, partes, encerrado, valorDiaria } =
+    props;
   const [aviso, setAviso] = useState("");
   const [ocupado, iniciar] = useTransition();
   const [digitando, setDigitando] = useState<string | null>(null);
@@ -51,7 +57,10 @@ export default function EditorTurno(props: Props) {
   }
 
   const pctDe = (id: string) => presencas.find((p) => p.id === id)?.pct ?? null;
+  const presencaDe = (id: string) => presencas.find((p) => p.id === id);
   const presentes = presencas.length;
+  const diarias = presencas.filter((p) => p.diaria);
+  const totalDiarias = diarias.reduce((s, p) => s + (p.diaria ?? 0), 0);
 
   return (
     <section className="p-cartao p-5">
@@ -85,6 +94,13 @@ export default function EditorTurno(props: Props) {
           Taxa do turno: <strong className="tabular-nums">{reais(taxa)}</strong>
           <span className="text-cafe"> · equipe recebe {reais(paraAEquipe(taxa, adicional ?? undefined))}</span>
         </p>
+        {diarias.length ? (
+          <p className="mt-1 text-cafe">
+            {diarias.length === 1 ? "1 diária" : `${diarias.length} diárias`}:{" "}
+            <strong className="tabular-nums text-tinta">{reais(totalDiarias)}</strong>, fora da caixinha: a casa paga à parte,
+            na aba Diárias.
+          </p>
+        ) : null}
         {fechado ? null : taxaManual !== null ? (
           <p className="mt-1 text-cafe">
             Digitada à mão.{" "}
@@ -208,15 +224,19 @@ export default function EditorTurno(props: Props) {
       <ul className="mt-3 divide-y divide-linha/70">
         {pessoas.map((p) => {
           const pct = pctDe(p.id);
+          const presenca = presencaDe(p.id);
+          const diaria = presenca?.diaria ?? 0;
+          const paga = Boolean(presenca?.diariaPaga);
           return (
-            <li key={p.id} className="flex min-h-12 items-center gap-2 py-1.5 text-sm">
+            <li key={p.id} className="flex min-h-12 flex-wrap items-center gap-x-2 gap-y-0.5 py-1.5 text-sm">
               <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
                 <input
                   type="checkbox"
                   className="size-5 accent-[var(--color-verde)]"
                   aria-label={`${p.nome} trabalhou no ${ROTULO_TURNO[turno]}`}
                   checked={pct !== null}
-                  disabled={fechado || ocupado}
+                  // diária já paga: para desmarcar, desfazer o pagamento na aba Diárias
+                  disabled={fechado || ocupado || paga}
                   onChange={(e) => rodar(() => acaoPresenca(data, turno, p.id, e.target.checked ? p.padrao : null))}
                 />
                 <span className="truncate">{p.nome}</span>
@@ -240,6 +260,38 @@ export default function EditorTurno(props: Props) {
                   />
                   <span className="text-cafe">%</span>
                   <span className="w-24 text-right font-semibold tabular-nums">{reais(partes[p.id] ?? 0)}</span>
+                  {/* a diária na linha de baixo, alinhada com o nome */}
+                  <span className="flex basis-full items-center gap-2 pl-7.5 text-xs">
+                    {diaria ? (
+                      <>
+                        <span className="p-selo p-selo-verde">
+                          Diária {reais(diaria)}
+                          {paga ? " · paga" : ""}
+                        </span>
+                        {paga ? null : (
+                          <button
+                            type="button"
+                            disabled={ocupado}
+                            className="font-semibold text-cafe hover:text-tinta hover:underline"
+                            aria-label={`Tirar a diária de ${p.nome} no ${ROTULO_TURNO[turno]}`}
+                            onClick={() => rodar(() => acaoDiaria(data, turno, p.id, false))}
+                          >
+                            Tirar
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={ocupado}
+                        className="font-semibold text-verde hover:underline"
+                        aria-label={`Ligar a diária de ${p.nome} no ${ROTULO_TURNO[turno]}`}
+                        onClick={() => rodar(() => acaoDiaria(data, turno, p.id, true))}
+                      >
+                        + Diária {reais(valorDiaria)}
+                      </button>
+                    )}
+                  </span>
                 </>
               ) : null}
             </li>
