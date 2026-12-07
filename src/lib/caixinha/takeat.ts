@@ -14,6 +14,7 @@ import {
   arredondar,
   corteDelivery,
   CORTE_DESDE,
+  ehDomingo,
   TURNOS,
   type Cortes,
   type Dia,
@@ -77,11 +78,11 @@ function fechouAteOCorte(c: Comanda, lugar: { data: string; turno: Turno }): boo
 
 /**
  * Quanto da taxa do turno entra na parte do delivery. null = sem corte (dia
- * antes da regra, taxa digitada à mão ou Takeat sem resposta): aí o delivery
- * entra na taxa toda, como antes.
+ * antes da regra, domingo, taxa digitada à mão ou Takeat sem resposta): aí o
+ * delivery entra na taxa toda, como antes.
  */
 export function corteDoTurno(data: string, turno: TurnoDia, t: Turno, tk: TaxaTakeat | null | undefined): number | null {
-  if (data < CORTE_DESDE || turno.taxaManual !== null || !tk?.ok) return null;
+  if (data < CORTE_DESDE || ehDomingo(data) || turno.taxaManual !== null || !tk?.ok) return null;
   return tk.ateCorte[t];
 }
 

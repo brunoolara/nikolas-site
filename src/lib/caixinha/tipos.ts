@@ -9,11 +9,11 @@
 //   e o total pago no turno é sempre a parte da equipe.
 // - Corte do delivery (Bruno, 30/11/2026): quem é do delivery sai mais cedo e
 //   entra, com o % dela no turno, só na taxa das mesas fechadas até o corte:
-//   almoço 14h15 (sábado 14h30, domingo 15h30), jantar 22h15. A taxa das mesas
-//   fechadas depois fica com quem ficou. Do delivery é quem tem 50% como parte
-//   de todo dia na Equipe, mesmo no domingo com parte cheia (Maria Fernanda).
-//   Vale a partir de 30/11/2026; os dias anteriores ficam como estavam (o
-//   delivery entrava na taxa toda).
+//   almoço 14h15 (sábado 14h30), jantar 22h15. A taxa das mesas fechadas
+//   depois fica com quem ficou. Do delivery é quem tem 50% como parte de todo
+//   dia na Equipe. Vale a partir de 30/11/2026; os dias anteriores ficam como
+//   estavam (o delivery entrava na taxa toda). Domingo não tem corte (Bruno,
+//   07/12/2026): o delivery entra na taxa toda, com o % do domingo.
 // - O consumo do funcionário na casa é descontado cheio; se o dia fechar
 //   negativo, o saldo passa para o próximo dia em que a pessoa receber.
 // - Sócios não entram (simplesmente não são cadastrados na equipe).
@@ -58,7 +58,7 @@ export type Pessoa = {
 
 /** 0 = domingo, 6 = sábado. */
 const diaDaSemana = (data: string) => new Date(`${data}T12:00:00Z`).getUTCDay();
-const ehDomingo = (data: string) => diaDaSemana(data) === 0;
+export const ehDomingo = (data: string) => diaDaSemana(data) === 0;
 
 /** O % com que a pessoa entra num turno do dia `data`, pela regra dela. */
 export const pctPadrao = (p: Pick<Pessoa, "parte" | "parteDomingo">, data: string): number =>
@@ -105,12 +105,12 @@ export const ehDelivery = (p: Pick<Pessoa, "parte">) => p.parte === PCT_DELIVERY
 export const idsDelivery = (equipe: Pessoa[]) => new Set(equipe.filter(ehDelivery).map((p) => p.id));
 /**
  * Mesa fechada até esta hora (minutos do dia, horário de Brasília) entra na
- * parte do delivery: almoço 14h15, sábado 14h30, domingo 15h30; jantar 22h15.
+ * parte do delivery: almoço 14h15, sábado 14h30; jantar 22h15. Domingo não
+ * tem corte (ver corteDoTurno).
  */
 export function corteDelivery(data: string, turno: Turno): number {
   if (turno === "jantar") return 22 * 60 + 15;
-  const semana = diaDaSemana(data);
-  return semana === 0 ? 15 * 60 + 30 : semana === 6 ? 14 * 60 + 30 : 14 * 60 + 15;
+  return diaDaSemana(data) === 6 ? 14 * 60 + 30 : 14 * 60 + 15;
 }
 /** Primeiro dia com o corte do delivery. */
 export const CORTE_DESDE = "2026-11-30";
