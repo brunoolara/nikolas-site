@@ -62,7 +62,20 @@ export type Painel = {
   codigos: Record<string, string>;
   /** Chave Pix guardada por fornecedor (chaveFornecedor(nome) → chave). */
   chaves: Record<string, string>;
+  /**
+   * Contas da Takeat excluídas do painel (id da Takeat → quem e quando): compra
+   * particular que entrou como nota do Nikola's, já paga por fora (pedido do
+   * Bruno em 07/12/2026). Não aparecem no A pagar nem no Por mês; na Takeat
+   * continuam até alguém apagar a nota lá.
+   */
+  fora: Record<string, Fora>;
 };
+
+export type Fora = { titulo: string; valor: number; vencimento: string; quando: string; usuario: string; nome: string };
+
+/** As contas da Takeat sem as excluídas do painel. */
+export const semFora = <T extends { id: number }>(takeat: T[], painel: Painel) =>
+  takeat.filter((c) => !painel.fora[String(c.id)]);
 
 export const chaveFornecedor = (nome: string) => nome.trim().toLowerCase().replace(/\s+/g, " ");
 
@@ -123,7 +136,8 @@ export const emAberto = (c: ContaPainel) => !c.pagamento && c.notaTakeat === nul
  * Junta as contas em aberto da Takeat com as do painel. Nota ligada a uma
  * conta do painel aparece uma vez só, como a da Takeat, com o código daqui.
  */
-export function montarItens(takeat: Conta[], painel: Painel): Item[] {
+export function montarItens(todas: Conta[], painel: Painel): Item[] {
+  const takeat = semFora(todas, painel);
   const ligadas = new Map(painel.contas.filter((c) => c.notaTakeat !== null).map((c) => [c.notaTakeat!, c]));
   const daTakeat = takeat.map((c): Item => {
     const ligada = ligadas.get(c.id);
@@ -181,7 +195,8 @@ export function montarItens(takeat: Conta[], painel: Painel): Item[] {
 }
 
 /** Para cada conta "com nota" ainda solta, a nota da Takeat de mesmo valor e vencimento mais perto. */
-export function sugerirNotas(takeat: Conta[], painel: Painel): Sugestao[] {
+export function sugerirNotas(todas: Conta[], painel: Painel): Sugestao[] {
+  const takeat = semFora(todas, painel);
   const jaLigadas = new Set(painel.contas.map((c) => c.notaTakeat).filter((id) => id !== null));
   const usadas = new Set<number>();
   const sugestoes: Sugestao[] = [];

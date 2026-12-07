@@ -14,7 +14,7 @@
 import { useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import type { Opcao } from "@/lib/contas/takeat";
-import { FORMAS, ROTULO_FORMA, type Forma, type Item, type Sugestao } from "@/lib/contas/tipos";
+import { FORMAS, ROTULO_FORMA, type Fora, type Forma, type Item, type Sugestao } from "@/lib/contas/tipos";
 import { lerCodigo, ROTULO_CODIGO, type TipoCodigo } from "@/lib/contas/codigo";
 import { reais } from "@/lib/caixinha/tipos";
 import { rotuloData, somarDias } from "@/lib/posts/tipos";
@@ -26,10 +26,12 @@ import {
   acaoColarCodigo,
   acaoDesfazer,
   acaoDesfazerPainel,
+  acaoExcluirDoPainel,
   acaoLigarNota,
   acaoNaoELigar,
   acaoPaguei,
   acaoPagueiPainel,
+  acaoVoltarAoPainel,
 } from "./acoes";
 
 type Props = {
@@ -41,6 +43,8 @@ type Props = {
   /** Gestor vê os totais e o "Paguei"; o funcionário não (o servidor também barra). */
   gestor: boolean;
   usuario: string;
+  /** Contas da Takeat excluídas do painel (só o gestor recebe). */
+  excluidas?: (Fora & { id: number })[];
 };
 
 const ddmm = (data: string) => `${data.slice(8, 10)}/${data.slice(5, 7)}`;
@@ -69,7 +73,7 @@ function formaSugerida(item: Item, tipo: TipoCodigo, formas: Opcao[]): number | 
 
 type Aberta = { item: Item; modo: "pagar" | "colar" };
 
-export default function Lista({ itens, sugestoes, bancos, formas, hoje, gestor, usuario }: Props) {
+export default function Lista({ itens, sugestoes, bancos, formas, hoje, gestor, usuario, excluidas = [] }: Props) {
   const [pagas, setPagas] = useState<Record<string, { item: Item; dia: string }>>({});
   const [copiado, setCopiado] = useState<string | null>(null);
   const [aberta, setAberta] = useState<Aberta | null>(null);
@@ -123,9 +127,24 @@ export default function Lista({ itens, sugestoes, bancos, formas, hoje, gestor, 
     rodar(() => acaoApagarPainel(item.painelId!));
   }
 
+  function excluir(item: Item) {
+    if (
+      item.takeatId === null ||
+      !confirm(
+        `Excluir do painel a conta de ${item.titulo} (${reais(item.valor)})?
+
+` +
+          "Use para compra que não é do Nikola's ou que já foi paga por fora. Ela some do A pagar e do Por mês, " +
+          "mas continua na Takeat: apague a nota lá também.",
+      )
+    )
+      return;
+    rodar(() => acaoExcluirDoPainel(item.takeatId!, { titulo: item.titulo, valor: item.valor, vencimento: item.data ?? "" }));
+  }
+
   const pagasAgora = Object.values(pagas);
   const emAberto = itens.filter((c) => !pagas[c.chave]);
-  const acoes = { ocupado, gestor, usuario, aoCopiar: copiar, aoAbrir: abrir, aoDesfazer: desfazer, aoApagar: apagar };
+  const acoes = { ocupado, gestor, usuario, aoCopiar: copiar, aoAbrir: abrir, aoDesfazer: desfazer, aoApagar: apagar, aoExcluir: excluir };
 
   return (
     <>
@@ -204,6 +223,41 @@ export default function Lista({ itens, sugestoes, bancos, formas, hoje, gestor, 
           </details>
         );
       })}
+
+      {excluidas.length ? (
+        <details className="p-cartao mt-8 overflow-hidden">
+          <summary className="flex cursor-pointer list-none items-baseline justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+            <span className="font-semibold">
+              Excluídas do painel
+              <span className="ml-2 text-sm font-normal text-cafe">
+                {excluidas.length} {excluidas.length === 1 ? "conta" : "contas"} · ver
+              </span>
+            </span>
+          </summary>
+          <ul className="divide-y divide-linha/70 border-t border-linha">
+            {excluidas.map((f) => (
+              <li key={f.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
+                <span className="min-w-0">
+                  <span className="block truncate">{f.titulo}</span>
+                  <span className="block text-xs text-cafe">
+                    {reais(f.valor)}
+                    {f.vencimento ? ` · vence ${ddmm(f.vencimento)}` : ""} · excluída por {f.nome} em{" "}
+                    {ddmm(f.quando.slice(0, 10))}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className="p-btn p-btn-fantasma p-btn-sm shrink-0"
+                  disabled={ocupado}
+                  onClick={() => rodar(() => acaoVoltarAoPainel(f.id))}
+                >
+                  Voltar
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
 
       <dialog
         ref={janela}
@@ -552,12 +606,13 @@ type PropsCartao = {
   aoAbrir: (c: Item, modo: Aberta["modo"]) => void;
   aoDesfazer: (c: Item) => void;
   aoApagar: (c: Item) => void;
+  aoExcluir: (c: Item) => void;
   gestor: boolean;
   usuario: string;
 };
 
 function Cartao(props: PropsCartao) {
-  const { item, hoje, pagaEm, copiado, ocupado, aoCopiar, aoAbrir, aoDesfazer, aoApagar, gestor, usuario } = props;
+  const { item, hoje, pagaEm, copiado, ocupado, aoCopiar, aoAbrir, aoDesfazer, aoApagar, aoExcluir, gestor, usuario } = props;
   const codigo = lerCodigo(item.codigo, hoje);
   const atrasada = item.data !== null && item.data < hoje;
   const combinada = item.formaPainel !== null && item.formaPainel !== "boleto";
@@ -573,6 +628,8 @@ function Cartao(props: PropsCartao) {
       : `${combinada ? (atrasada ? "Era para" : "Pagar") : atrasada ? "Venceu" : "Vence"} ${rotuloData(item.data)}`;
   // funcionário apaga só o que ele mesmo lançou (o servidor confere)
   const podeApagar = item.painelId !== null && (gestor || item.lancadaPorUsuario === usuario);
+  // conta da Takeat que não é do Nikola's: só o gestor tira do painel
+  const podeExcluir = gestor && item.takeatId !== null && !item.pagaAqui;
   const botaoCodigo =
     codigo.tipo !== "nenhum" ? (
       <button type="button" className="p-btn p-btn-primario" onClick={() => aoCopiar(item, codigo.copiar)}>
@@ -676,7 +733,7 @@ function Cartao(props: PropsCartao) {
         <div className="mt-3 grid">{botaoCodigo}</div>
       ) : null}
       {copiado ? <p className="mt-2 text-sm text-cafe">Agora abra o app do banco e cole.</p> : null}
-      {item.codigoAqui || item.painelId !== null ? (
+      {item.codigoAqui || item.painelId !== null || podeExcluir ? (
         <div className="mt-2 flex justify-end gap-1">
           {item.painelId !== null ? (
             <Link href={`/contas/nova?editar=${item.painelId}`} className="p-btn p-btn-fantasma p-btn-sm">
@@ -686,6 +743,11 @@ function Cartao(props: PropsCartao) {
           {item.codigoAqui ? (
             <button type="button" className="p-btn p-btn-fantasma p-btn-sm" onClick={() => aoAbrir(item, "colar")} disabled={ocupado}>
               Trocar o código
+            </button>
+          ) : null}
+          {podeExcluir ? (
+            <button type="button" className="p-btn p-btn-fantasma p-btn-sm" onClick={() => aoExcluir(item)} disabled={ocupado}>
+              Excluir do painel
             </button>
           ) : null}
           {podeApagar ? (

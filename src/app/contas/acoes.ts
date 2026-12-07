@@ -417,3 +417,50 @@ export async function acaoDesfazer(id: number, titulo: string, valor: number): P
   revalidatePath("/contas");
   return { ok: true, mensagem: "" };
 }
+
+/**
+ * "Excluir do painel": conta da Takeat que não é do Nikola's (compra
+ * particular já paga por fora). Some do A pagar e do Por mês; na Takeat ela
+ * continua até alguém apagar a nota lá. Só gestor; "Voltar" desfaz.
+ */
+export async function acaoExcluirDoPainel(
+  takeatId: number,
+  d: { titulo: string; valor: number; vencimento: string },
+): Promise<Resultado> {
+  const s = await quem();
+  if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  if (!ehGestor(s)) return { ok: false, mensagem: "Só os gestores excluem contas da Takeat do painel." };
+  if (!Number.isInteger(takeatId)) return { ok: false, mensagem: "Conta inválida." };
+  const titulo = String(d.titulo ?? "").slice(0, 120);
+  const valor = Number(d.valor);
+  const vencimento = DATA.test(String(d.vencimento)) ? String(d.vencimento) : "";
+  const erro = await alterarPainel((p) => {
+    p.fora ??= {};
+    if (p.fora[String(takeatId)]) return "Esta conta já foi excluída do painel.";
+    if (p.contas.some((c) => c.notaTakeat === takeatId))
+      return "Esta nota está ligada a uma conta lançada no painel. Desligue ou apague a conta antes.";
+    p.fora[String(takeatId)] = { titulo, valor, vencimento, quando: new Date().toISOString(), usuario: s.usuario, nome: s.nome };
+  });
+  if (erro) return { ok: false, mensagem: erro };
+  if (!emTeste())
+    await registrar({ tipo: "conta", usuario: s.usuario, nome: s.nome, onde: `excluiu do painel: ${rotuloDe(titulo, valor)}` });
+  revalidatePath("/contas");
+  return { ok: true, mensagem: "" };
+}
+
+export async function acaoVoltarAoPainel(takeatId: number): Promise<Resultado> {
+  const s = await quem();
+  if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  if (!ehGestor(s)) return SO_GESTOR;
+  let rotulo = "";
+  const erro = await alterarPainel((p) => {
+    const f = p.fora?.[String(takeatId)];
+    if (!f) return "Esta conta já voltou para o painel.";
+    rotulo = rotuloDe(f.titulo, f.valor);
+    delete p.fora[String(takeatId)];
+  });
+  if (erro) return { ok: false, mensagem: erro };
+  if (!emTeste()) await registrar({ tipo: "conta", usuario: s.usuario, nome: s.nome, onde: `voltou ao painel: ${rotulo}` });
+  revalidatePath("/contas");
+  return { ok: true, mensagem: "" };
+}

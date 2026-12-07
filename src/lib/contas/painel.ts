@@ -10,7 +10,7 @@ import type { Painel } from "./tipos";
 const PASTA = process.env.NODE_ENV === "production" ? "contas" : "contas-teste";
 const ARQUIVO = `${PASTA}/painel.json`;
 
-const vazio = (): Painel => ({ contas: [], codigos: {}, chaves: {} });
+const vazio = (): Painel => ({ contas: [], codigos: {}, chaves: {}, fora: {} });
 
 async function ler(): Promise<{ painel: Painel; etag?: string }> {
   const res = await get(ARQUIVO, { access: "private", useCache: false });

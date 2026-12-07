@@ -13,7 +13,7 @@ import { hoje, somarDias } from "@/lib/posts/tipos";
 import { reais } from "@/lib/caixinha/tipos";
 import { DIAS_ATRAS, lerAbertas, lerMes, lerOpcoes, type Conta } from "@/lib/contas/takeat";
 import { lerPainel } from "@/lib/contas/painel";
-import { montarItens, paraSubir, sugerirNotas, type Painel } from "@/lib/contas/tipos";
+import { montarItens, paraSubir, semFora, sugerirNotas, type Painel } from "@/lib/contas/tipos";
 import { mensagemDe } from "@/lib/takeat/cliente";
 import { ehGestor } from "@/lib/notificacoes/armazem";
 import Icone from "@/components/painel/Icone";
@@ -93,7 +93,7 @@ async function APagar({ dia, gestor, usuario }: { dia: string; gestor: boolean; 
   }
   const [{ contas, antigas }, opcoes] = dados;
   // sem a loja do painel, a lista da Takeat ainda serve, mas avisando que falta parte
-  let painel: Painel = { contas: [], codigos: {}, chaves: {} };
+  let painel: Painel = { contas: [], codigos: {}, chaves: {}, fora: {} };
   let semPainel = false;
   try {
     painel = await lerPainel();
@@ -164,6 +164,7 @@ async function APagar({ dia, gestor, usuario }: { dia: string; gestor: boolean; 
         hoje={dia}
         gestor
         usuario={usuario}
+        excluidas={Object.entries(painel.fora).map(([id, f]) => ({ id: Number(id), ...f }))}
       />
     </>
   );
@@ -186,7 +187,9 @@ type Linha = { nome: string; pago: number; aberto: number };
 async function PorMes({ mes, dia }: { mes: string; dia: string }) {
   let contas: Conta[];
   try {
-    contas = await lerMes(mes);
+    // sem a loja do painel, mostra o mês inteiro da Takeat (com as excluídas)
+    const [doMes, painel] = await Promise.all([lerMes(mes), lerPainel().catch(() => null)]);
+    contas = painel ? semFora(doMes, painel) : doMes;
   } catch (erro) {
     return (
       <p role="alert" className="p-aviso p-aviso-erro mt-6">
