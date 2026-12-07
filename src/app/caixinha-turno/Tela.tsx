@@ -17,6 +17,8 @@ export type PessoaTela = {
   recebe: number;
   /** O valor a receber já desconta consumo ou saldo. */
   descontou: boolean;
+  /** Lançado pelo gestor na Caixinha: aqui não se desmarca. */
+  freelancer: boolean;
 };
 
 type Props = {
@@ -114,7 +116,7 @@ export default function Tela(props: Props) {
             <li key={p.id}>
               <button
                 type="button"
-                disabled={ocupado || travado}
+                disabled={ocupado || travado || p.freelancer}
                 onClick={() => marcar(p)}
                 aria-pressed={p.presente}
                 className={`flex min-h-20 w-full items-center gap-3 rounded-[var(--p-raio)] border-2 p-4 text-left transition-colors duration-150 disabled:cursor-default ${
@@ -132,7 +134,11 @@ export default function Tela(props: Props) {
                 <span className="min-w-0 flex-1">
                   <span className="block text-xl leading-tight font-semibold">{p.nome}</span>
                   <span className="block text-sm text-cafe">
-                    {p.presente ? rotuloPct(p.pct) || "parte cheia" : rotuloPct(p.pct) || "não marcado"}
+                    {p.freelancer
+                      ? "freelancer"
+                      : p.presente
+                        ? rotuloPct(p.pct) || "parte cheia"
+                        : rotuloPct(p.pct) || "não marcado"}
                   </span>
                 </span>
                 {p.presente ? (

@@ -56,6 +56,7 @@ import {
   type Dia,
   type Estado,
   type ParteDia,
+  type Pessoa,
   type Turno,
 } from "@/lib/caixinha/tipos";
 
@@ -199,6 +200,51 @@ export async function acaoTaxaManual(data: string, turno: string, valor: number 
   }), turno);
 }
 
+/** Valor adicional do turno (só na Caixinha dos gestores); null ou 0 tira. */
+export async function acaoAdicional(data: string, turno: string, valor: number | null, delivery: boolean) {
+  if (!turnoValido(turno)) return { ok: false, mensagem: "Turno inválido." };
+  if (valor !== null && !(Number.isFinite(valor) && valor >= 0)) return { ok: false, mensagem: "Valor inválido." };
+  return mexerNoDia(data, (dia) => {
+    const novo = { ...dia.turnos[turno] };
+    if (valor) novo.adicional = { valor: arredondar(valor), delivery: Boolean(delivery) };
+    else delete novo.adicional;
+    return { ...dia, turnos: { ...dia.turnos, [turno]: novo } };
+  }, turno);
+}
+
+/**
+ * Põe um freelancer no turno, com 100%. Quem já trabalhou como freelancer
+ * volta com o mesmo cadastro (mesmo nome); nome de alguém da equipe é recusado.
+ */
+export async function acaoFreelancer(data: string, turno: string, nome: string): Promise<Resultado> {
+  if (!turnoValido(turno)) return { ok: false, mensagem: "Turno inválido." };
+  if (!(await quem())) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  const limpo = nome.trim().replace(/\s+/g, " ");
+  if (!limpo) return { ok: false, mensagem: "Coloque o nome do freelancer." };
+  try {
+    const mesmo = (p: Pessoa) => p.nome.toLowerCase() === limpo.toLowerCase();
+    const atual = (await lerEquipe()).find(mesmo);
+    if (atual && !atual.freelancer)
+      return { ok: false, mensagem: `${atual.nome} é da equipe: marque na lista do turno.` };
+    let id = atual?.id;
+    if (!id) {
+      const novo: Pessoa = { id: randomUUID(), nome: limpo, ativo: false, criadoEm: new Date().toISOString(), freelancer: true };
+      // gravado ao mesmo tempo por outra tela: fica o que chegou primeiro
+      const equipe = await atualizarEquipe((e) => (e.some(mesmo) ? e : [...e, novo]));
+      id = equipe.find(mesmo)!.id;
+    }
+    const pessoa = id;
+    return mexerNoDia(data, (dia) => {
+      const lista = dia.turnos[turno].presencas;
+      if (lista.some((p) => p.id === pessoa)) return dia;
+      return { ...dia, turnos: { ...dia.turnos, [turno]: { ...dia.turnos[turno], presencas: [...lista, { id: pessoa, pct: 100 }] } } };
+    }, turno);
+  } catch (erro) {
+    console.error("caixinha: falha ao gravar o freelancer", erro);
+    return { ok: false, mensagem: FALHA };
+  }
+}
+
 export async function acaoAdicionarConsumo(data: string, pessoa: string, valor: number, descricao: string, turno: string) {
   if (!turnoValido(turno)) return { ok: false, mensagem: "Escolha o turno do consumo." };
   if (!(Number.isFinite(valor) && valor > 0)) return { ok: false, mensagem: "Coloque o valor do consumo." };
@@ -266,7 +312,7 @@ async function taxasParaFechar(
           ok: false,
           mensagem: `${quando}: sem a taxa da Takeat (${tk && !tk.ok ? tk.motivo : "sem resposta"}). Digite a taxa à mão nesse dia.`,
         };
-      if (ninguem && taxa[t] > 0)
+      if (ninguem && (taxa[t] > 0 || dia.turnos[t].adicional))
         return { ok: false, mensagem: `${quando} teve taxa e ninguém marcado. Marque quem trabalhou antes de fechar.` };
     }
     taxas.set(dia.data, taxa);

@@ -23,6 +23,13 @@
 // - Cada pessoa pode ter um % padrão, usado quando ela é marcada no turno
 //   (Bruno, 12/11/2026): Maria Fernanda, Lorena e Andreia entram como
 //   delivery (50%); a Maria Fernanda recebe parte cheia no domingo.
+// - Exceções do turno, só pelos gestores na Caixinha (Bruno, 07/12/2026):
+//   valor adicional, que vai inteiro para a equipe (sem os 5% da casa),
+//   dividido pelo % de cada um, com ou sem o delivery (escolhido em cada
+//   adicional); e freelancers, que entram como alguém da equipe (100%, dá para
+//   mudar) na taxa toda e no adicional. O freelancer fica cadastrado como
+//   pessoa desativada com `freelancer`, para não aparecer na lista do dia a
+//   dia nem no PC, e volta com o mesmo cadastro se trabalhar de novo.
 //
 // Sem código de servidor aqui: as telas do navegador também usam.
 
@@ -45,6 +52,8 @@ export type Pessoa = {
   parteDomingo?: number;
   /** Chave Pix para receber a caixinha: a pessoa cadastra no Perfil, ou quem cuida da Caixinha na Equipe. */
   pix?: ChavePix & { em: string; por: string };
+  /** Freelancer: lançado pelo gestor num turno, sempre com `ativo` false. */
+  freelancer?: true;
 };
 
 /** 0 = domingo, 6 = sábado. */
@@ -112,10 +121,19 @@ export const CORTE_DESDE = "2026-11-30";
  */
 export type Cortes = Partial<Record<Turno, number | null>>;
 
+/** Valor adicional de caixinha num turno, lançado pelo gestor. */
+export type Adicional = {
+  valor: number;
+  /** O delivery entra no adicional? */
+  delivery: boolean;
+};
+
 export type TurnoDia = {
   presencas: Presenca[];
   /** Taxa digitada à mão. null = usa a da Takeat. */
   taxaManual: number | null;
+  /** Vai inteiro para a equipe, além da taxa (ver Adicional). */
+  adicional?: Adicional;
   /**
    * Encerrado no PC do restaurante sem pagar ("Não pago no dia"): o PC não
    * mexe mais nas presenças e o turno fica a pagar pelo Bruno. `taxa` (e o
@@ -241,6 +259,9 @@ export const diaVazio = (data: string): Dia => ({
 
 const centavos = (v: number) => Math.round(v * 100);
 export const arredondar = (v: number) => centavos(v) / 100;
+/** O que a equipe recebe no turno: 95% da taxa e o adicional inteiro. */
+export const paraAEquipe = (taxa: number, adicional?: Adicional) =>
+  arredondar(taxa * PARTE_EQUIPE + (adicional?.valor ?? 0));
 
 /**
  * Divide `bolo` (em centavos) entre `presencas`, proporcional ao % de cada um,
@@ -267,12 +288,14 @@ function dividir(bolo: number, presencas: Presenca[], centavosDe: Map<string, nu
  * Divide a parte da equipe na taxa entre os presentes, proporcional ao % de cada um.
  * Com `ateCorte` (a taxa das mesas fechadas até o corte do delivery), quem está
  * em `delivery` entra só nessa parte; a do resto da taxa fica com os outros.
+ * O `adicional` entra inteiro, entre todos ou só entre quem não é do delivery.
  */
 export function repartir(
   taxa: number,
   presencas: Presenca[],
   ateCorte?: number | null,
   delivery: ReadonlySet<string> = new Set(),
+  adicional?: Adicional,
 ): Map<string, number> {
   const centavosDe = new Map<string, number>(presencas.map((p) => [p.id, 0]));
   const validas = presencas.filter((p) => p.pct > 0);
@@ -285,6 +308,8 @@ export function repartir(
     dividir(antes, validas, centavosDe);
     dividir(bolo - antes, ficaram, centavosDe);
   }
+  // sem ninguém fora do delivery, o adicional fica com quem está
+  if (adicional) dividir(centavos(adicional.valor), adicional.delivery || !ficaram.length ? validas : ficaram, centavosDe);
   return new Map([...centavosDe].map(([id, c]) => [id, c / 100]));
 }
 
@@ -304,12 +329,9 @@ export function partesDoDia(
 ): ParteDia[] {
   const vazio = new Map<string, number>();
   const delivery = idsDelivery(equipe);
-  const almoco = turnos.includes("almoco")
-    ? repartir(taxa.almoco, dia.turnos.almoco.presencas, cortes.almoco, delivery)
-    : vazio;
-  const jantar = turnos.includes("jantar")
-    ? repartir(taxa.jantar, dia.turnos.jantar.presencas, cortes.jantar, delivery)
-    : vazio;
+  const { almoco: a, jantar: j } = dia.turnos;
+  const almoco = turnos.includes("almoco") ? repartir(taxa.almoco, a.presencas, cortes.almoco, delivery, a.adicional) : vazio;
+  const jantar = turnos.includes("jantar") ? repartir(taxa.jantar, j.presencas, cortes.jantar, delivery, j.adicional) : vazio;
   const consumo = new Map<string, number>();
   for (const c of dia.consumos)
     if (turnos.includes(turnoDoConsumo(c))) consumo.set(c.pessoa, (consumo.get(c.pessoa) ?? 0) + c.valor);

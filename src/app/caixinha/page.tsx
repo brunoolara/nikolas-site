@@ -193,9 +193,10 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
             pessoas={equipe
               .filter((p) => p.ativo || registro.turnos[t].presencas.some((x) => x.id === p.id))
               .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"))
-              .map((p) => ({ id: p.id, nome: p.nome, padrao: pctPadrao(p, data) }))}
+              .map((p) => ({ id: p.id, nome: p.nome, padrao: pctPadrao(p, data), freelancer: Boolean(p.freelancer) }))}
             presencas={registro.turnos[t].presencas}
             taxa={taxa[t]}
+            adicional={registro.turnos[t].adicional ?? null}
             taxaManual={fechado || tp?.turno === t ? null : registro.turnos[t].taxaManual}
             takeat={takeat?.ok && tp?.turno !== t ? { taxa: takeat.taxa[t], comandas: takeat.comandas[t] } : null}
             partes={Object.fromEntries(porTurno.map((l) => [l.pessoa, l[t]]))}
@@ -216,6 +217,7 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
           <DivisaoTurno
             turno={ver}
             taxa={taxa[ver]}
+            adicional={registro.turnos[ver].adicional?.valor ?? 0}
             partes={porTurno.map((l) => ({ nome: l.nome, valor: l[ver], delivery: delivery.has(l.pessoa) }))}
           >
             <BotaoTurno
@@ -304,11 +306,13 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
 function DivisaoTurno({
   turno,
   taxa,
+  adicional,
   partes,
   children,
 }: {
   turno: Turno;
   taxa: number;
+  adicional: number;
   partes: { nome: string; valor: number; delivery: boolean }[];
   children?: React.ReactNode;
 }) {
@@ -317,7 +321,10 @@ function DivisaoTurno({
   return (
     <section className="p-cartao mt-6 p-5">
       <h3 className="p-cartao-titulo">Divisão do {ROTULO_TURNO[turno].toLowerCase()}</h3>
-      <p className="mt-1 text-sm text-cafe">Taxa do turno {reais(taxa)}</p>
+      <p className="mt-1 text-sm text-cafe">
+        Taxa do turno {reais(taxa)}
+        {adicional ? ` · adicional ${reais(adicional)}` : ""}
+      </p>
       {lista.length ? (
         <ul className="mt-3 divide-y divide-linha/70">
           {lista.map((p) => (

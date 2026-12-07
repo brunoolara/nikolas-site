@@ -8,6 +8,8 @@ type Pessoa = {
   id: string;
   nome: string;
   ativo: boolean;
+  /** Lançado num turno pelo gestor; não tem parte padrão nem se desativa. */
+  freelancer: boolean;
   /** % com que entra no turno (100 = parte cheia). */
   parte: number;
   /** % no domingo; null = o mesmo de todo dia. */
@@ -64,7 +66,7 @@ export default function Equipe({ pessoas }: { pessoas: Pessoa[] }) {
             <li
               key={p.id}
               className={`p-cartao flex flex-wrap items-center gap-2 p-3 text-sm ${
-                p.ativo ? "" : "border-dashed opacity-60 shadow-none"
+                p.ativo || p.freelancer ? "" : "border-dashed opacity-60 shadow-none"
               }`}
             >
               {editando?.id === p.id ? (
@@ -92,9 +94,12 @@ export default function Equipe({ pessoas }: { pessoas: Pessoa[] }) {
                   {/* no celular o nome ocupa a linha toda: antes encolhia a zero e ficava embaixo do "Parte" */}
                   <span className="min-w-0 grow basis-full font-semibold sm:basis-0">
                     {p.nome}
-                    {p.ativo ? null : <span className="font-normal text-cafe"> · desativado</span>}
+                    {p.ativo ? null : (
+                      <span className="font-normal text-cafe"> · {p.freelancer ? "freelancer" : "desativado"}</span>
+                    )}
                     {p.saldoTexto ? <span className="block font-normal text-red-700">deve {p.saldoTexto}</span> : null}
                   </span>
+                  {p.freelancer ? null : (
                   <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-cafe">
                     <label className="flex items-center gap-1.5">
                       Parte
@@ -135,18 +140,21 @@ export default function Equipe({ pessoas }: { pessoas: Pessoa[] }) {
                       </select>
                     </label>
                   </span>
+                  )}
                   <button type="button" className="p-btn p-btn-secundario p-btn-sm" onClick={() => setEditando({ id: p.id, nome: p.nome })}>
                     Renomear
                   </button>
-                  <button
-                    type="button"
-                    disabled={ocupado}
-                    className="p-btn p-btn-fantasma p-btn-sm"
-                    onClick={() => rodar(() => acaoAlterarPessoa(p.id, { ativo: !p.ativo }))}
-                  >
-                    {p.ativo ? "Desativar" : "Reativar"}
-                  </button>
-                  {p.ativo ? (
+                  {p.freelancer ? null : (
+                    <button
+                      type="button"
+                      disabled={ocupado}
+                      className="p-btn p-btn-fantasma p-btn-sm"
+                      onClick={() => rodar(() => acaoAlterarPessoa(p.id, { ativo: !p.ativo }))}
+                    >
+                      {p.ativo ? "Desativar" : "Reativar"}
+                    </button>
+                  )}
+                  {p.ativo || p.freelancer ? (
                     <div className="w-full border-t border-linha/70 pt-2">
                       <EditorPix atual={p.pix} acao={(tipo, chave) => acaoPixDaPessoa(p.id, tipo, chave)} compacto />
                     </div>

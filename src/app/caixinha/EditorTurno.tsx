@@ -2,20 +2,30 @@
 
 // Um turno do dia: a taxa (da Takeat ou digitada) e quem trabalhou, com o %
 // de cada um. Cada mudança grava na hora; o % grava quando sai do campo.
+// As exceções (valor adicional e freelancer) só existem aqui, na Caixinha dos
+// gestores; a tela do PC não tem como lançar.
 
 import { useState, useTransition } from "react";
-import { PARTE_EQUIPE, reais, ROTULO_TURNO, type Presenca, type Turno } from "@/lib/caixinha/tipos";
-import { acaoLiberarNoPc, acaoPresenca, acaoTaxaManual, acaoTodosPresentes } from "./acoes";
+import { paraAEquipe, reais, ROTULO_TURNO, type Adicional, type Presenca, type Turno } from "@/lib/caixinha/tipos";
+import {
+  acaoAdicional,
+  acaoFreelancer,
+  acaoLiberarNoPc,
+  acaoPresenca,
+  acaoTaxaManual,
+  acaoTodosPresentes,
+} from "./acoes";
 
 type Props = {
   data: string;
   turno: Turno;
   fechado: boolean;
   /** `padrao`: o % com que a pessoa entra quando é marcada. */
-  pessoas: { id: string; nome: string; padrao: number }[];
+  pessoas: { id: string; nome: string; padrao: number; freelancer: boolean }[];
   presencas: Presenca[];
   taxa: number;
   taxaManual: number | null;
+  adicional: Adicional | null;
   takeat: { taxa: number; comandas: number } | null;
   partes: Record<string, number>;
   /** Marcado "Não pago no dia" (no PC ou na Caixinha); `em` já vem como "às 14:30". */
@@ -25,10 +35,12 @@ type Props = {
 const numero = (texto: string) => Number(texto.replace(/\./g, "").replace(",", "."));
 
 export default function EditorTurno(props: Props) {
-  const { data, turno, fechado, pessoas, presencas, taxa, taxaManual, takeat, partes, encerrado } = props;
+  const { data, turno, fechado, pessoas, presencas, taxa, taxaManual, adicional, takeat, partes, encerrado } = props;
   const [aviso, setAviso] = useState("");
   const [ocupado, iniciar] = useTransition();
   const [digitando, setDigitando] = useState<string | null>(null);
+  const [lancando, setLancando] = useState<{ valor: string; delivery: boolean } | null>(null);
+  const [freela, setFreela] = useState<string | null>(null);
 
   function rodar(acao: () => Promise<{ ok: boolean; mensagem: string }>, depois?: () => void) {
     iniciar(async () => {
@@ -71,7 +83,7 @@ export default function EditorTurno(props: Props) {
       <div className="mt-3 rounded-[var(--p-raio-sm)] bg-creme/70 p-3 text-sm">
         <p>
           Taxa do turno: <strong className="tabular-nums">{reais(taxa)}</strong>
-          <span className="text-cafe"> · equipe recebe {reais(Math.round(taxa * PARTE_EQUIPE * 100) / 100)}</span>
+          <span className="text-cafe"> · equipe recebe {reais(paraAEquipe(taxa, adicional ?? undefined))}</span>
         </p>
         {fechado ? null : taxaManual !== null ? (
           <p className="mt-1 text-cafe">
@@ -117,6 +129,80 @@ export default function EditorTurno(props: Props) {
             </button>
           </div>
         )}
+
+        {adicional && !lancando ? (
+          <p className="mt-2 border-t border-linha/70 pt-2">
+            Adicional: <strong className="tabular-nums">{reais(adicional.valor)}</strong>
+            <span className="text-cafe">
+              {" "}
+              · inteiro para a equipe, {adicional.delivery ? "com o delivery" : "sem o delivery"}
+            </span>
+            {fechado ? null : (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className="font-semibold text-verde hover:underline"
+                  onClick={() => setLancando({ valor: String(adicional.valor).replace(".", ","), delivery: adicional.delivery })}
+                >
+                  Mudar
+                </button>{" "}
+                <button
+                  type="button"
+                  disabled={ocupado}
+                  className="font-semibold text-verde hover:underline"
+                  onClick={() => rodar(() => acaoAdicional(data, turno, null, false))}
+                >
+                  Tirar
+                </button>
+              </>
+            )}
+          </p>
+        ) : null}
+        {fechado ? null : lancando === null ? (
+          adicional ? null : (
+            <button
+              type="button"
+              className="mt-1 block text-sm font-semibold text-verde hover:underline"
+              onClick={() => setLancando({ valor: "", delivery: true })}
+            >
+              Lançar valor adicional
+            </button>
+          )
+        ) : (
+          <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-linha/70 pt-2">
+            <input
+              inputMode="decimal"
+              value={lancando.valor}
+              onChange={(e) => setLancando({ ...lancando, valor: e.target.value })}
+              placeholder="0,00"
+              className="p-campo w-32"
+              aria-label={`Valor adicional do ${ROTULO_TURNO[turno]}`}
+            />
+            <select
+              value={lancando.delivery ? "sim" : "nao"}
+              onChange={(e) => setLancando({ ...lancando, delivery: e.target.value === "sim" })}
+              className="p-campo w-auto"
+              aria-label="O delivery entra no adicional?"
+            >
+              <option value="sim">Delivery entra</option>
+              <option value="nao">Delivery não entra</option>
+            </select>
+            <button
+              type="button"
+              disabled={ocupado}
+              className="p-btn p-btn-primario p-btn-sm"
+              onClick={() =>
+                rodar(() => acaoAdicional(data, turno, numero(lancando.valor), lancando.delivery), () => setLancando(null))
+              }
+            >
+              Salvar
+            </button>
+            <button type="button" className="p-btn p-btn-fantasma p-btn-sm" onClick={() => setLancando(null)}>
+              Cancelar
+            </button>
+          </div>
+        )}
       </div>
 
       <ul className="mt-3 divide-y divide-linha/70">
@@ -134,6 +220,7 @@ export default function EditorTurno(props: Props) {
                   onChange={(e) => rodar(() => acaoPresenca(data, turno, p.id, e.target.checked ? p.padrao : null))}
                 />
                 <span className="truncate">{p.nome}</span>
+                {p.freelancer ? <span className="p-selo shrink-0">freelancer</span> : null}
               </label>
               {pct !== null ? (
                 <>
@@ -160,16 +247,46 @@ export default function EditorTurno(props: Props) {
         })}
       </ul>
 
-      {!fechado && pessoas.some((p) => pctDe(p.id) === null) ? (
-        <button
-          type="button"
-          disabled={ocupado}
-          className="p-btn p-btn-fantasma p-btn-sm mt-2"
-          onClick={() => rodar(() => acaoTodosPresentes(data, turno))}
+      {fechado ? null : freela === null ? (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {pessoas.some((p) => pctDe(p.id) === null) ? (
+            <button
+              type="button"
+              disabled={ocupado}
+              className="p-btn p-btn-fantasma p-btn-sm"
+              onClick={() => rodar(() => acaoTodosPresentes(data, turno))}
+            >
+              Marcar todos
+            </button>
+          ) : null}
+          <button type="button" className="p-btn p-btn-fantasma p-btn-sm" onClick={() => setFreela("")}>
+            Adicionar freelancer
+          </button>
+        </div>
+      ) : (
+        <form
+          className="mt-2 flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            rodar(() => acaoFreelancer(data, turno, freela), () => setFreela(null));
+          }}
         >
-          Marcar todos
-        </button>
-      ) : null}
+          <input
+            value={freela}
+            onChange={(e) => setFreela(e.target.value)}
+            placeholder="Nome do freelancer"
+            className="p-campo min-w-0 flex-1"
+            aria-label={`Nome do freelancer no ${ROTULO_TURNO[turno]}`}
+            autoFocus
+          />
+          <button type="submit" disabled={ocupado} className="p-btn p-btn-primario p-btn-sm">
+            Adicionar
+          </button>
+          <button type="button" className="p-btn p-btn-fantasma p-btn-sm" onClick={() => setFreela(null)}>
+            Cancelar
+          </button>
+        </form>
+      )}
       {aviso ? <p className="p-aviso p-aviso-erro mt-3">{aviso}</p> : null}
     </section>
   );

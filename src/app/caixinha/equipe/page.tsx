@@ -13,12 +13,15 @@ export default async function PaginaEquipe() {
   const { sessao, liberado } = await exigir("caixinha");
   if (!liberado) return null;
   const [equipe, estado] = await Promise.all([lerEquipe(), lerEstado()]);
+  // a equipe, depois os freelancers, depois quem foi desativado
+  const ordem = (p: (typeof equipe)[number]) => (p.ativo ? 0 : p.freelancer ? 1 : 2);
   const pessoas = equipe
-    .sort((a, b) => Number(b.ativo) - Number(a.ativo) || a.nome.localeCompare(b.nome, "pt-BR"))
+    .sort((a, b) => ordem(a) - ordem(b) || a.nome.localeCompare(b.nome, "pt-BR"))
     .map((p) => ({
       id: p.id,
       nome: p.nome,
       ativo: p.ativo,
+      freelancer: Boolean(p.freelancer),
       parte: p.parte ?? 100,
       parteDomingo: p.parteDomingo ?? null,
       saldo: estado.saldos[p.id] ?? 0,

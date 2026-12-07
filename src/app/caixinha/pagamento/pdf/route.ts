@@ -7,7 +7,7 @@ import { lerDias, lerEstado, lerPagamento } from "@/lib/caixinha/armazem";
 import { fonteDe } from "@/lib/caixinha/comprovante";
 import { curto, montarPeriodo, taxasNoPagamento } from "@/lib/caixinha/periodo";
 import { nomeArquivoPeriodo, pdfPeriodo, type PdfPeriodo } from "@/lib/caixinha/pdf-periodo";
-import { PARTE_EQUIPE, reais, ROTULO_TURNO, TURNOS } from "@/lib/caixinha/tipos";
+import { reais, ROTULO_TURNO, TURNOS } from "@/lib/caixinha/tipos";
 
 export async function GET(req: Request) {
   if (!(await pode("caixinha"))) return new Response("Entre com usuário e senha.", { status: 401 });
@@ -40,7 +40,11 @@ async function daPrevia(ini: string, fim: string): Promise<PdfPeriodo | null> {
     numeros: [
       { titulo: "Dias", valor: String(p.datas.length), sub: `${curto(ini)} a ${curto(fim)}` },
       { titulo: "Taxa de serviço", valor: reais(p.taxaTotal), sub: "almoço + jantar" },
-      { titulo: "Para a equipe", valor: reais(p.taxaTotal * PARTE_EQUIPE), sub: "A parte da equipe na taxa" },
+      {
+        titulo: "Para a equipe",
+        valor: reais(p.paraAEquipe),
+        sub: p.adicionalTotal ? `Parte da equipe na taxa + ${reais(p.adicionalTotal)} de adicional` : "A parte da equipe na taxa",
+      },
       { titulo: "A pagar", valor: reais(p.total), sub: "já sem consumo e saldo" },
     ],
     dias: p.resumo.map((r) => ({

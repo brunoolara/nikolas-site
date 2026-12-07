@@ -14,7 +14,7 @@ import { rotuloData } from "@/lib/posts/tipos";
 import { lerEquipe, lerEstado, lerPagamento } from "@/lib/caixinha/armazem";
 import { corteDoTurno, taxaDoDia, type TaxaTakeat } from "@/lib/caixinha/takeat";
 import { turnoDoPc } from "@/lib/caixinha/turno-pc";
-import { arredondar, calcularDia, idsDelivery, PARTE_EQUIPE, pctPadrao, repartir, ROTULO_TURNO } from "@/lib/caixinha/tipos";
+import { calcularDia, idsDelivery, paraAEquipe, pctPadrao, reais, repartir, ROTULO_TURNO } from "@/lib/caixinha/tipos";
 import Tela, { type PessoaTela } from "./Tela";
 
 const hora = (iso: string) =>
@@ -52,6 +52,9 @@ export default async function CaixinhaDoTurno() {
 
   // quanto da taxa entra na parte do delivery (só no turno aberto)
   const corte = pago ? null : corteDoTurno(data, dia.turnos[turno], turno, tk);
+  // lançado pelo gestor na Caixinha; aqui só aparece na conta
+  const adicional = dia.turnos[turno].adicional;
+  if (adicional) origem = `${origem} Inclui ${reais(adicional.valor)} de adicional.`.trim();
 
   // quanto cada um recebe: do pagamento feito, ou a conta do turno aberto
   const pagamento = pagamentoId ? await lerPagamento(pagamentoId) : null;
@@ -71,7 +74,7 @@ export default async function CaixinhaDoTurno() {
   // pago: as partes que foram pagas; aberto: a conta de agora
   const partes = pago
     ? new Map((pagoNoTurno?.partes ?? dia.fechamento!.partes).map((p) => [p.pessoa, p[turno]]))
-    : repartir(taxa ?? 0, presencas, corte, idsDelivery(equipe));
+    : repartir(taxa ?? 0, presencas, corte, idsDelivery(equipe), adicional);
 
   const pessoas: PessoaTela[] = equipe
     .filter((p) => p.ativo || presencas.some((x) => x.id === p.id))
@@ -86,6 +89,7 @@ export default async function CaixinhaDoTurno() {
         parte: partes.get(p.id) ?? 0,
         recebe: recebe.get(p.id)?.valor ?? partes.get(p.id) ?? 0,
         descontou: recebe.get(p.id)?.descontou ?? false,
+        freelancer: Boolean(p.freelancer),
       };
     });
 
@@ -102,7 +106,7 @@ export default async function CaixinhaDoTurno() {
         turno={turno}
         titulo={titulo}
         taxa={taxa}
-        equipeRecebe={taxa === null ? null : arredondar(taxa * PARTE_EQUIPE)}
+        equipeRecebe={taxa === null ? null : paraAEquipe(taxa, adicional)}
         origem={origem}
         pessoas={pessoas}
         pago={pago ? { em: hora(pago.em), por: pago.por } : null}

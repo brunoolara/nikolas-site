@@ -8,6 +8,7 @@ import { cortesDoDia, taxasDoPeriodo } from "./takeat";
 import {
   diasEntre,
   MAX_DIAS_PAGAMENTO,
+  PARTE_EQUIPE,
   partesDoDia,
   ROTULO_TURNO,
   somarPagamento,
@@ -54,7 +55,7 @@ export async function montarPeriodo(ini: string, fim: string, estado: Estado) {
       taxa[t] = manual ?? (tk?.ok ? tk.taxa[t] : 0);
       if (d.fechamento) continue;
       if (manual === null && !tk?.ok && !ninguem) avisos.push(`${ROTULO_TURNO[t]} sem a taxa da Takeat: digite à mão`);
-      if (ninguem && taxa[t] > 0) avisos.push(`${ROTULO_TURNO[t]} com taxa e ninguém marcado`);
+      if (ninguem && (taxa[t] > 0 || d.turnos[t].adicional)) avisos.push(`${ROTULO_TURNO[t]} com taxa e ninguém marcado`);
     }
     const pagoAntes = d.fechamento ? undefined : d.turnoPago?.turno;
     const pessoas = new Set(TURNOS.flatMap((t) => d.turnos[t].presencas.filter((p) => p.pct > 0).map((p) => p.id))).size;
@@ -82,10 +83,16 @@ export async function montarPeriodo(ini: string, fim: string, estado: Estado) {
     estado.saldos,
   );
   const taxaTotal = resumo.reduce((s, r) => s + r.taxa.almoco + r.taxa.jantar, 0);
+  // o adicional dos turnos que entram neste pagamento (vai inteiro para a equipe)
+  const adicionalTotal = resumo.reduce(
+    (s, r) => s + TURNOS.filter((t) => t !== r.pagoAntes).reduce((x, t) => x + (r.dia.turnos[t].adicional?.valor ?? 0), 0),
+    0,
+  );
+  const paraAEquipe = taxaTotal * PARTE_EQUIPE + adicionalTotal;
   const total = linhas.reduce((s, l) => s + l.pagar, 0);
   const podeFechar = !problemas.length && !comAviso.length && datas.length > 0;
 
-  return { datas, problemas, resumo, comAviso, linhas, taxaTotal, total, podeFechar };
+  return { datas, problemas, resumo, comAviso, linhas, taxaTotal, adicionalTotal, paraAEquipe, total, podeFechar };
 }
 
 /** A taxa de cada turno que entrou neste pagamento, num dia dele. */

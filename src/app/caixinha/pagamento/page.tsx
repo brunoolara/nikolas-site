@@ -8,7 +8,7 @@ import { exigir } from "@/lib/acessos/sessao";
 import { DATA, hoje, rotuloData, somarDias } from "@/lib/posts/tipos";
 import { lerDias, lerEstado, lerPagamento } from "@/lib/caixinha/armazem";
 import { curto, montarPeriodo, taxasNoPagamento } from "@/lib/caixinha/periodo";
-import { lerIdPagamento, PAGAMENTO_ID, PARTE_EQUIPE, reais, ROTULO_TURNO, TURNOS } from "@/lib/caixinha/tipos";
+import { lerIdPagamento, PAGAMENTO_ID, reais, ROTULO_TURNO, TURNOS } from "@/lib/caixinha/tipos";
 import Abas from "../Abas";
 import EscolherPeriodo from "../EscolherPeriodo";
 import TabelaPagamento from "../TabelaPagamento";
@@ -43,7 +43,7 @@ export default async function Pagamento({ searchParams }: PageProps<"/caixinha/p
   let fim = typeof busca.fim === "string" && DATA.test(busca.fim) ? busca.fim : dia;
   if (fim > dia) fim = dia;
   if (ini > fim) [ini, fim] = [fim, ini];
-  const { datas, problemas, resumo, comAviso, linhas, taxaTotal, total, podeFechar } = await montarPeriodo(
+  const { datas, problemas, resumo, comAviso, linhas, taxaTotal, adicionalTotal, paraAEquipe, total, podeFechar } = await montarPeriodo(
     ini,
     fim,
     estado,
@@ -77,7 +77,11 @@ export default async function Pagamento({ searchParams }: PageProps<"/caixinha/p
       <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Numero titulo="Dias" valor={String(datas.length)} sub={`${rotuloData(ini)} a ${rotuloData(fim)}`} />
         <Numero titulo="Taxa de serviço" valor={reais(taxaTotal)} sub="almoço + jantar" />
-        <Numero titulo="Para a equipe" valor={reais(taxaTotal * PARTE_EQUIPE)} sub="A parte da equipe na taxa" />
+        <Numero
+          titulo="Para a equipe"
+          valor={reais(paraAEquipe)}
+          sub={adicionalTotal ? `A parte da equipe na taxa + ${reais(adicionalTotal)} de adicional` : "A parte da equipe na taxa"}
+        />
         <Numero titulo="A pagar" valor={reais(total)} sub="já sem consumo e saldo" destaque />
       </div>
 
