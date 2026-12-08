@@ -1,5 +1,6 @@
 // Ao vivo: mesas abertas e pedidos de delivery, numa tela só, com abas.
-// A aba fica no endereço (?ver=delivery, ?ver=caixa). Os dados vêm de uma
+// A aba fica no endereço (?ver=delivery, ?ver=caixa; na Caixa também
+// &turno=almoco|jantar|dia, sem ele o turno de agora). Os dados vêm de uma
 // leitura da Takeat compartilhada por todo mundo e renovada a cada 2 min no
 // servidor. A aba Caixa (o caixa da Takeat resumido) é só dos gestores, como
 // o Faturamento e o Caixa.
@@ -15,13 +16,14 @@ import {
   instanteAtual,
   painelMesas,
   painelCaixa,
+  turnoDoCaixa,
   type Mesa,
   type PainelCaixa,
   type PedidoDelivery,
 } from "@/lib/operacao/regras";
-import { ROTULO_PAGAMENTO } from "@/lib/faturamento/calculo";
+import { ROTULO_PAGAMENTO, type Turno } from "@/lib/faturamento/calculo";
 import { ehGestor } from "@/lib/notificacoes/armazem";
-import { reais } from "@/lib/caixinha/tipos";
+import { reais, ROTULO_TURNO, TURNOS } from "@/lib/caixinha/tipos";
 import Cabecalho from "@/components/painel/Cabecalho";
 import Icone from "@/components/painel/Icone";
 import AutoAtualizar from "./AutoAtualizar";
@@ -36,6 +38,9 @@ export default async function AoVivo({ searchParams }: PageProps<"/operacao">) {
   const agora = instanteAtual();
   const mesas = painelMesas(leitura.comandas, agora);
   const delivery = painelDelivery(leitura.comandas, agora);
+  // na Caixa: um turno (sem escolha, o de agora) ou o dia todo (null)
+  const turno: Turno | null =
+    busca.turno === "dia" ? null : busca.turno === "almoco" || busca.turno === "jantar" ? busca.turno : turnoDoCaixa(agora);
   const abas: [chave: "mesas" | "delivery" | "caixa", nome: string, href: string, qtd: number | null, alertas: number][] = [
     ["mesas", "Mesas", "/operacao", mesas.abertas.length, mesas.paradas],
     ["delivery", "Delivery", "/operacao?ver=delivery", delivery.emPreparo.length, delivery.atrasados],
@@ -83,7 +88,7 @@ export default async function AoVivo({ searchParams }: PageProps<"/operacao">) {
       ) : aba === "delivery" ? (
         <TelaDelivery p={delivery} />
       ) : (
-        <TelaCaixa p={painelCaixa(leitura.comandas, agora)} />
+        <TelaCaixa p={painelCaixa(leitura.comandas, agora, turno)} turno={turno} />
       )}
     </div>
   );
@@ -115,13 +120,30 @@ function Numero({
 
 // ----------------------------------------------------------------- caixa
 
-function TelaCaixa({ p }: { p: PainelCaixa }) {
+function TelaCaixa({ p, turno }: { p: PainelCaixa; turno: Turno | null }) {
   const dinheiro = p.pagamentos.find((g) => g.grupo === "dinheiro")?.valor ?? 0;
   const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
   return (
     <>
-      <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Numero rotulo="Previsão do dia" valor={reais(p.total + p.aReceber)} detalhe="Recebido + a receber, com os 10%" />
+      <nav className="mt-6 flex gap-2" aria-label="Turno do caixa">
+        {([null, ...TURNOS] as (Turno | null)[]).map((v) => (
+          <Link
+            key={v ?? "dia"}
+            href={`/operacao?ver=caixa&turno=${v ?? "dia"}`}
+            aria-current={v === turno ? "page" : undefined}
+            className={`p-btn p-btn-sm flex-1 sm:flex-none ${v === turno ? "p-btn-primario" : "p-btn-secundario"}`}
+          >
+            {v ? ROTULO_TURNO[v] : "Dia todo"}
+          </Link>
+        ))}
+      </nav>
+
+      <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Numero
+          rotulo={`Previsão ${turno === "almoco" ? "do almoço" : turno === "jantar" ? "do jantar" : "do dia"}`}
+          valor={reais(p.total + p.aReceber)}
+          detalhe="Recebido + a receber, com os 10%"
+        />
         <Numero rotulo="Recebido" valor={reais(p.total)} detalhe="Salão e delivery" />
         <Numero
           rotulo="A receber"
@@ -174,13 +196,16 @@ function TelaCaixa({ p }: { p: PainelCaixa }) {
             ))}
           </ul>
         ) : (
-          <p className="mt-2 text-sm text-cafe">Nenhum pagamento hoje ainda.</p>
+          <p className="mt-2 text-sm text-cafe">
+            {turno ? `Nenhum pagamento no ${turno === "almoco" ? "almoço" : "jantar"} ainda.` : "Nenhum pagamento hoje ainda."}
+          </p>
         )}
       </section>
 
       <p className="mt-4 text-xs text-cafe">
-        Conta as comandas abertas hoje. Recebido: os pagamentos já lançados, inclusive de mesas abertas que pagaram uma
-        parte. A receber: o que falta nas mesas abertas e nos pedidos de delivery em preparo ou na rua; pedido
+        Conta as comandas abertas hoje. O turno é o da hora em que a mesa ou o pedido abriu, como na Caixinha e no
+        Faturamento: até as 17h é almoço, depois é jantar. Recebido: os pagamentos já lançados, inclusive de mesas abertas
+        que pagaram uma parte. A receber: o que falta nas mesas abertas e nos pedidos de delivery em preparo ou na rua; pedido
         esperando pagamento online fica de fora. A abertura do caixa e as sangrias continuam só na Takeat.
       </p>
     </>

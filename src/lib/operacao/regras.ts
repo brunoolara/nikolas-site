@@ -12,7 +12,8 @@
 //   Passou de 30 min, a mesa fica em alerta.
 
 import type { Comanda } from "@/lib/takeat/comandas";
-import { grupoDe, type GrupoPagamento } from "@/lib/faturamento/calculo";
+import { grupoDe, quando, type GrupoPagamento, type Turno } from "@/lib/faturamento/calculo";
+import { VIRADA_JANTAR } from "@/lib/caixinha/tipos";
 
 export const LIMITE_DELIVERY_MIN = 60;
 export const ATENCAO_DELIVERY_MIN = 45;
@@ -307,6 +308,15 @@ export function painelMesas(comandas: Comanda[], agora: number): PainelMesas {
 // saiu: o total com a entrega menos o já pago (quase todo é pago na entrega
 // ou na retirada). Fica de fora o pedido esperando pagamento online (pode
 // nunca ser pago) e a encomenda agendada para outro dia.
+//
+// Por turno (Bruno, 08/12/2026, porque o dia todo juntava almoço e jantar):
+// almoço ou jantar pela hora em que a comanda ABRIU, a mesma regra da Caixinha
+// e do Faturamento (jantar a partir das 17h). A tela abre no turno de agora,
+// que vira às 17h59 como o PC da Caixinha; "Dia todo" continua disponível.
+
+/** O turno que a aba Caixa mostra sem escolha: jantar a partir das 17h59 do dia de serviço. */
+export const turnoDoCaixa = (agora: number): Turno =>
+  agora - inicioDoServico(agora) >= (VIRADA_JANTAR - VIRADA_HORA * 60) * 60_000 ? "jantar" : "almoco";
 
 export type PainelCaixa = {
   /** Já recebido: salão + delivery. */
@@ -325,7 +335,8 @@ const esperaPagamentoOnline = (c: Comanda) =>
     (b.order_baskets ?? []).some((k) => k.order_status === "waiting_payment" || k.order_status === "canceled_waiting_payment"),
   );
 
-export function painelCaixa(comandas: Comanda[], agora: number): PainelCaixa {
+/** O caixa do dia de serviço, de um turno só ou (turno null) do dia todo. */
+export function painelCaixa(comandas: Comanda[], agora: number, turno: Turno | null = null): PainelCaixa {
   const inicioDia = inicioDoServico(agora);
   const amanha = inicioDia + 86_400_000;
   const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -334,6 +345,7 @@ export function painelCaixa(comandas: Comanda[], agora: number): PainelCaixa {
   const grupos = new Map<GrupoPagamento, { valor: number; qtd: number }>();
   for (const c of comandas) {
     if (cancelada(c) || !(ms(c.start_time) >= inicioDia)) continue;
+    if (turno && quando(c.start_time).turno !== turno) continue;
     const pagos = (c.payments ?? []).filter((p) => p.payment_method?.keyword !== "clube" && num(p.payment_value) > 0);
     const pago = (c.payments ?? []).reduce((s, p) => s + num(p.payment_value), 0);
 
