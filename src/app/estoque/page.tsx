@@ -69,7 +69,11 @@ export default async function Estoque({ searchParams }: PageProps<"/estoque">) {
         <p className="p-aviso p-aviso-ok mt-4">
           Fechada por {fechada.por} em{" "}
           {new Date(fechada.em).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" })}
-          {fechada.semTakeat ? `, sem o saldo da Takeat (${fechada.semTakeat}).` : ", com o saldo da Takeat guardado."}
+          {fechada.semTakeat
+            ? `, sem o saldo da Takeat (${fechada.semTakeat}).`
+            : fechada.saldoAtrasado
+              ? `, com o saldo da Takeat guardado, que pode estar atrasado (${fechada.saldoAtrasado}).`
+              : ", com o saldo da Takeat guardado."}
         </p>
       ) : null}
 

@@ -33,6 +33,8 @@ export type Cesta = {
   order_status: string;
   start_time: string;
   canceled_at: string | null;
+  /** Quem lançou a cesta; null = lançada pelo gestor. Leitura guardada antes de 09/12/2026 não tem. */
+  waiter?: { name: string } | null;
   orders: Pedido[];
 };
 
@@ -116,6 +118,7 @@ function enxugar(c: Comanda): Comanda {
         order_status: k.order_status,
         start_time: k.start_time,
         canceled_at: k.canceled_at,
+        waiter: k.waiter ? { name: k.waiter.name } : k.waiter,
         orders: (k.orders ?? []).map((o) => ({
           id: o.id,
           amount: o.amount,
@@ -206,6 +209,10 @@ async function eventoDepoisDe(em: string): Promise<boolean> {
   const evento = await lerJson<{ em: string }>(caminhoEvento);
   return Boolean(evento && evento.em > em);
 }
+
+/** Em quantos ms comandasAoVivo() já aceita reler por causa de um evento. */
+export const esperaParaReler = () =>
+  memoria ? Math.max(0, IDADE_MINIMA_EVENTO - (Date.now() - new Date(memoria.em).getTime())) : 0;
 
 /** Comandas das últimas 30 h, no máximo a cada 2 min (antes, se a Takeat avisou de mudança). */
 export async function comandasAoVivo(forcar = false): Promise<AoVivo> {

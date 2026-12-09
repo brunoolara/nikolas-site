@@ -157,7 +157,12 @@ export async function takeatGet<T>(
  * escopo financial:write). Conta na cota como as consultas, com prioridade
  * "essencial": quem está pagando não pode ficar sem resposta.
  */
-export async function takeatPatch<T>(rota: string, corpo: unknown): Promise<T> {
+export const takeatPatch = <T>(rota: string, corpo: unknown) => escrever<T>("PATCH", rota, corpo);
+
+/** POST. Hoje só a atualização do estoque usa. Mesma prioridade do PATCH. */
+export const takeatPost = <T>(rota: string, corpo: unknown = {}) => escrever<T>("POST", rota, corpo);
+
+async function escrever<T>(method: "PATCH" | "POST", rota: string, corpo: unknown): Promise<T> {
   if (process.env.NODE_ENV === "development" && process.env.TAKEAT_FIXTURE_DIR) return corpo as T;
 
   const chave = process.env.TAKEAT_API_KEY;
@@ -168,7 +173,7 @@ export async function takeatPatch<T>(rota: string, corpo: unknown): Promise<T> {
   for (let tentativa = 0; tentativa < 2; tentativa++) {
     await contar(rota.replace(/\/\d+/g, "/{id}"));
     const res = await fetch(`${BASE}${rota}`, {
-      method: "PATCH",
+      method,
       headers: {
         authorization: `Bearer ${await obterToken(chave, tentativa > 0)}`,
         "content-type": "application/json",

@@ -1,5 +1,6 @@
 // A vigilância do delivery: chamada a cada 2 minutos pelo relógio (pg_cron do
-// Supabase do Nikola's), lê os pedidos da Takeat — a mesma leitura do Ao vivo,
+// Supabase do Nikola's) e, desde 09/12/2026, pelo webhook da Takeat quando um
+// pedido é criado. Lê os pedidos da Takeat — a mesma leitura do Ao vivo,
 // guardada por 2 min, então as duas coisas juntas gastam uma consulta — e
 // avisa quem tem o Ao vivo e ligou o aviso:
 // - pedido novo: assim que aparece;
@@ -16,14 +17,14 @@ import { ehDelivery, instanteAtual, pedidoDelivery, inicioDoServico, type Pedido
 import { MASTER, lerUsuarios } from "@/lib/acessos/usuarios";
 import {
   PREFERENCIAS_PADRAO,
-  gravarEstadoDelivery,
-  lerEstadoDelivery,
+  atualizarEstadoDelivery,
   lerInscricoes,
   lerPreferencias,
   type Inscricao,
   type TipoAviso,
 } from "./armazem";
 import { enviar } from "./enviar";
+import { decidir, minutosEmPreparo } from "./vigia";
 import { guardarNoHistorico } from "./historico";
 import { reais } from "@/lib/caixinha/tipos";
 
@@ -44,16 +45,8 @@ const resumoItens = (p: PedidoDelivery) => {
 
 const quem = (p: PedidoDelivery) => [p.senha ? `#${p.senha}` : "", p.cliente].filter(Boolean).join(" ");
 
-const AVISO_PREPARO_MIN = 90;
-
 const horaLocal = (iso: string) =>
   new Date(iso).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
-
-/** Minutos desde que o pedido entrou em preparação. */
-function minutosEmPreparo(p: PedidoDelivery, agora: number): number {
-  const desde = new Date(p.marcos.find((m) => m.rotulo === "Aceito")?.em || p.inicio).getTime();
-  return Math.max(0, Math.round((agora - desde) / 60_000));
-}
 
 export type Resultado = { pulou?: string; novos: number; atrasados: number; enviados: number };
 
@@ -69,19 +62,20 @@ export async function vigiarDelivery(): Promise<Resultado> {
     .map((c) => pedidoDelivery(c, agora))
     .filter((p) => p.etapa !== "cancelado" && new Date(p.inicio).getTime() >= desde - 6 * 3_600_000);
 
-  const estado = await lerEstadoDelivery();
-  const ids = pedidos.map((p) => p.id);
-  if (!estado) {
-    await gravarEstadoDelivery({ vistos: ids, atrasados: [], em: new Date().toISOString() });
+  // Grava o estado ANTES de avisar: o relógio e o webhook podem rodar juntos, e
+  // a gravação com ifMatch deixa só um deles ver cada pedido como novo.
+  let primeira = false;
+  let novos: PedidoDelivery[] = [];
+  let atrasados: PedidoDelivery[] = [];
+  await atualizarEstadoDelivery((guardado) => {
+    const d = decidir(guardado, pedidos, agora);
+    primeira = !guardado;
+    novos = d.novos;
+    atrasados = d.atrasados;
+    return d.estado;
+  });
+  if (primeira)
     return { pulou: "primeira leitura: só anotei os pedidos que já existiam", novos: 0, atrasados: 0, enviados: 0 };
-  }
-
-  const vistos = new Set(estado.vistos);
-  const jaAtrasados = new Set(estado.atrasados);
-  const novos = pedidos.filter((p) => !vistos.has(p.id) && p.etapa !== "finalizado" && p.etapa !== "saiu");
-  const atrasados = pedidos.filter(
-    (p) => p.etapa === "preparo" && minutosEmPreparo(p, agora) >= AVISO_PREPARO_MIN && !jaAtrasados.has(p.id),
-  );
 
   let enviados = 0;
   if (novos.length) {
@@ -117,12 +111,5 @@ export async function vigiarDelivery(): Promise<Resultado> {
     }
   }
 
-  // guarda só o que ainda aparece na leitura, para o arquivo não crescer para sempre
-  const presentes = new Set(ids);
-  await gravarEstadoDelivery({
-    vistos: [...new Set([...estado.vistos.filter((id) => presentes.has(id)), ...ids])],
-    atrasados: [...new Set([...estado.atrasados, ...atrasados.map((p) => p.id)])].filter((id) => presentes.has(id)),
-    em: new Date().toISOString(),
-  });
   return { novos: novos.length, atrasados: atrasados.length, enviados };
 }

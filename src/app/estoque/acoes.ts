@@ -9,7 +9,7 @@ import type { Resultado } from "@/lib/acessos/acoes";
 import { DATA } from "@/lib/posts/tipos";
 import { atualizarAjustes, atualizarContagem } from "@/lib/estoque/armazem";
 import { ehCategoria, semanaDe } from "@/lib/estoque/categorias";
-import { lerInsumos } from "@/lib/estoque/insumos";
+import { atualizarEstoque, lerInsumos } from "@/lib/estoque/insumos";
 import { mensagemDe } from "@/lib/takeat/cliente";
 
 const FALHA = "Não consegui gravar. Tente de novo em instantes.";
@@ -48,7 +48,7 @@ export async function acaoLancar(semana: string, id: number, qtd: number | null)
   }
 }
 
-/** Fecha a contagem e guarda o saldo e o custo que a Takeat mostra agora. */
+/** Fecha a contagem: atualiza o estoque na Takeat e guarda o saldo e o custo de agora. */
 export async function acaoFechar(semana: string): Promise<Resultado> {
   const s = await quem();
   if (!s) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
@@ -56,23 +56,34 @@ export async function acaoFechar(semana: string): Promise<Resultado> {
 
   let takeat: Record<string, { saldo: number; custo: number }> | null = null;
   let semTakeat: string | undefined;
+  let saldoAtrasado: string | undefined;
+  try {
+    // se a atualização falhar, ainda vale guardar o saldo, com o aviso
+    await atualizarEstoque();
+  } catch (erro) {
+    console.error("estoque: a Takeat não atualizou o saldo", erro);
+    saldoAtrasado = mensagemDe(erro);
+  }
   try {
     const { insumos } = await lerInsumos(true);
     takeat = Object.fromEntries(insumos.map((i) => [String(i.id), { saldo: i.saldo, custo: i.custo }]));
   } catch (erro) {
     semTakeat = mensagemDe(erro);
+    saldoAtrasado = undefined;
   }
 
   try {
     await atualizarContagem(semana, (c) =>
-      c.fechada ? c : { ...c, fechada: { em: new Date().toISOString(), por: s.nome, takeat, semTakeat } },
+      c.fechada ? c : { ...c, fechada: { em: new Date().toISOString(), por: s.nome, takeat, semTakeat, saldoAtrasado } },
     );
     revalidatePath("/estoque", "layout");
     return {
       ok: true,
       mensagem: semTakeat
         ? `Contagem fechada, mas sem o saldo da Takeat (${semTakeat})`
-        : "Contagem fechada. O saldo da Takeat foi guardado junto para o comparativo.",
+        : saldoAtrasado
+          ? `Contagem fechada, mas o saldo da Takeat pode estar atrasado (${saldoAtrasado})`
+          : "Contagem fechada. O saldo da Takeat foi guardado junto para o comparativo.",
     };
   } catch (erro) {
     console.error("estoque: falha ao fechar", erro);

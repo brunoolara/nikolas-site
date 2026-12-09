@@ -24,6 +24,8 @@ export type Fechamento = {
   takeat: Record<string, { saldo: number; custo: number }> | null;
   /** Por que não há saldo da Takeat, se não houver. */
   semTakeat?: string;
+  /** O saldo foi guardado, mas sem atualizar o estoque antes: pode faltar descontar vendas. */
+  saldoAtrasado?: string;
 };
 
 export type Contagem = {

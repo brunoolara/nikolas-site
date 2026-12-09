@@ -226,7 +226,9 @@ export function mesaDe(c: Comanda, agora: number): Mesa {
           obs: p.details?.trim() || null,
           complementos: [] as string[],
         }));
-      if (itens.length) rodadas.push({ em: cesta.start_time, garcom: conta.waiter?.name ?? null, itens });
+      // numa mesa dividida, quem lançou a rodada pode não ser o responsável pela comanda
+      const garcom = (cesta.waiter === undefined ? conta.waiter : cesta.waiter)?.name ?? null;
+      if (itens.length) rodadas.push({ em: cesta.start_time, garcom, itens });
     }
   rodadas.sort((a, b) => ms(a.em) - ms(b.em));
   const ultimo = rodadas.length ? rodadas[rodadas.length - 1].em : c.start_time;
@@ -242,7 +244,13 @@ export function mesaDe(c: Comanda, agora: number): Mesa {
     semPedirHa,
     parada: semPedirHa >= LIMITE_MESA_MIN,
     consumo: num(c.total_price),
-    garcons: [...new Set((c.bills ?? []).map((b) => b.waiter?.name).filter((n): n is string => Boolean(n)))],
+    garcons: [
+      ...new Set(
+        [...(c.bills ?? []).map((b) => b.waiter?.name), ...rodadas.map((r) => r.garcom)].filter((n): n is string =>
+          Boolean(n),
+        ),
+      ),
+    ],
     clientes: [...new Set((c.bills ?? []).map((b) => b.buyer?.name?.trim()).filter((n): n is string => Boolean(n)))],
     rodadas,
     qtdItens: rodadas.reduce((s, r) => s + r.itens.reduce((t, i) => t + i.qtd, 0), 0),

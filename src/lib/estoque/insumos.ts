@@ -4,7 +4,7 @@
 
 import "server-only";
 import { get, put } from "@/lib/loja";
-import { ErroTakeat, takeatGet } from "@/lib/takeat/cliente";
+import { ErroTakeat, takeatGet, takeatPost } from "@/lib/takeat/cliente";
 import { categoriaPeloNome, type ItemContagem } from "./categorias";
 import type { Ajustes } from "./armazem";
 
@@ -57,6 +57,22 @@ export async function lerInsumos(fresco = false): Promise<{ em: string; insumos:
   const novo = { em: new Date().toISOString(), insumos: await buscarTodos() };
   await put(ARQUIVO, JSON.stringify(novo), { access: "private", contentType: "application/json", allowOverwrite: true });
   return novo;
+}
+
+/**
+ * O mesmo que o botão Atualizar do estoque na Takeat: desconta as vendas
+ * feitas desde a última atualização. Sem isto o saldo lido pode estar
+ * atrasado, porque a Takeat não desconta na hora da venda. Se outra
+ * atualização estiver em andamento, espera e pede de novo.
+ */
+export async function atualizarEstoque(): Promise<void> {
+  for (let tentativa = 0; tentativa < 3; tentativa++) {
+    if (tentativa) await new Promise((r) => setTimeout(r, 4000));
+    const { status } = await takeatPost<{ status?: string }>("/v1/inventory/sync");
+    if (status === "updated") return;
+    if (status !== "already_running") throw new ErroTakeat("A Takeat não confirmou a atualização do estoque.");
+  }
+  throw new ErroTakeat("A Takeat ainda estava atualizando o estoque.");
 }
 
 /** Os itens da contagem: insumos da Takeat com a categoria (ajustada ou pelo nome). */

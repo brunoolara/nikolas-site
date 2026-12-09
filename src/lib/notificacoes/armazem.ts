@@ -130,10 +130,7 @@ export function atualizarPreferencias(mudar: (p: Record<string, Preferencias>) =
   return atualizar<Record<string, Preferencias>>(PREFERENCIAS, () => ({}), mudar);
 }
 
-export async function lerEstadoDelivery(): Promise<EstadoDelivery | null> {
-  return (await ler<EstadoDelivery>(DELIVERY)).valor;
-}
-
-export function gravarEstadoDelivery(estado: EstadoDelivery) {
-  return atualizar<EstadoDelivery>(DELIVERY, () => estado, () => estado);
+/** Muda o estado; null = ainda não há estado guardado. */
+export function atualizarEstadoDelivery(mudar: (atual: EstadoDelivery | null) => EstadoDelivery) {
+  return atualizar<EstadoDelivery | null>(DELIVERY, () => null, mudar);
 }

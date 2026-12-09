@@ -1,15 +1,16 @@
-// Webhook de pedidos da Takeat (beta, dezembro de 2026): a cada mudança de
-// status de um pedido, a Takeat manda um POST assinado para cá.
+// Webhook de pedidos da Takeat (beta, dezembro de 2026): a cada pedido criado
+// ou mudança de status, a Takeat manda um POST assinado para cá.
 //
 // O evento só diz qual pedido mudou e para qual status (sem cliente, itens ou
-// endereço), e a criação do pedido não gera evento. No Nikola's, 3 de cada 4
-// deliveries já nascem aceitos, então o primeiro evento deles é o "Pronto"
-// (a saída). Por isso o relógio de 2 min continua sendo quem descobre pedido
-// novo e atraso. O webhook faz o Ao vivo ver logo o aceite, a saída, a
-// finalização e o cancelamento: cada evento de delivery só anota a hora, e a
-// próxima vez que a tela ou o relógio pedir o Ao vivo, a leitura é refeita
-// (ver anotarEvento em src/lib/takeat/comandas.ts). Como a tela relê a Takeat
-// em vez de usar o status do evento, evento repetido ou fora de ordem não faz mal.
+// endereço), então a tela relê a Takeat em vez de usar o status do evento;
+// evento repetido ou fora de ordem não faz mal. Cada evento de delivery anota a
+// hora, e a próxima vez que a tela ou o relógio pedir o Ao vivo, a leitura é
+// refeita (ver anotarEvento em src/lib/takeat/comandas.ts).
+//
+// Pedido criado (order.created, desde 09/12/2026) também roda a vigilância do
+// delivery na hora, para o celular avisar logo. A Takeat está liberando esse
+// evento aos poucos, por origem do pedido, e até lá ele pode não vir: por isso
+// o relógio de 2 min continua.
 //
 // Cadastro: o dono cria o webhook no portal da Takeat (menu "Webhooks de
 // pedidos") com o endereço https://www.nikolasrestaurante.com.br/api/takeat/webhook
@@ -17,9 +18,13 @@
 // uma vez só vai na Vercel, em TAKEAT_WEBHOOK_SECRET.
 
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { anotarEvento } from "@/lib/takeat/comandas";
+import { after } from "next/server";
+import { vigiarDelivery } from "@/lib/notificacoes/delivery";
+import { anotarEvento, esperaParaReler } from "@/lib/takeat/comandas";
 
 export const dynamic = "force-dynamic";
+/** A vigilância roda depois da resposta e pode esperar até 30 s para reler a Takeat. */
+export const maxDuration = 90;
 
 type Evento = { event_id?: string; type?: string; channel?: string };
 
@@ -55,7 +60,8 @@ export async function POST(req: Request) {
     return Response.json({ erro: "evento não confere" }, { status: 400 });
 
   // mesa, balcão e totem também chegam aqui; o Ao vivo só ganha com o delivery
-  if (evento.type === "order.status.changed" && evento.channel === "delivery") {
+  const criado = evento.type === "order.created";
+  if ((criado || evento.type === "order.status.changed") && evento.channel === "delivery") {
     try {
       await anotarEvento();
     } catch (erro) {
@@ -63,6 +69,17 @@ export async function POST(req: Request) {
       console.error("takeat: não consegui anotar o evento do webhook", erro);
       return Response.json({ erro: "falhou" }, { status: 500 });
     }
+    // a Takeat espera a resposta por 5 s: avisa depois de responder
+    if (criado)
+      after(async () => {
+        try {
+          const espera = esperaParaReler();
+          if (espera) await new Promise((r) => setTimeout(r, espera + 100));
+          await vigiarDelivery();
+        } catch (erro) {
+          console.error("takeat: não consegui avisar o pedido novo do webhook", erro);
+        }
+      });
   }
   return Response.json({ ok: true });
 }
