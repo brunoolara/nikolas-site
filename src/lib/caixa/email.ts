@@ -30,6 +30,11 @@ export type Fechamento = {
   fundoFinal: number;
   /** "Diferença de caixa (Dinheiro)": contado − esperado. */
   diferenca: number;
+  /**
+   * Modelo novo (desde 09/12/2026): "Dinheiro total na gaveta", o esperado na
+   * gaveta. No modelo antigo ele era o "Sistema" da linha Dinheiro.
+   */
+  esperado?: number;
 };
 
 const ENTIDADES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
@@ -47,10 +52,10 @@ export function pedacos(html: string): string[] {
     .filter(Boolean);
 }
 
-/** "R$ 1,234.56", "-3431.60" → número. null se não for número. */
+/** "R$ 1,234.56", "-3431.60", "- R$ 378.57", "+ R$ 0.00" → número. null se não for número. */
 function numero(s: string | undefined): number | null {
   if (!s) return null;
-  const limpo = s.replace(/R\$/i, "").replace(/,/g, "").trim();
+  const limpo = s.replace(/R\$/i, "").replace(/[,\s]/g, "").replace(/^\+/, "").replace(/^−/, "-");
   return /^-?\d+(\.\d+)?$/.test(limpo) ? Number(limpo) : null;
 }
 
@@ -93,13 +98,11 @@ export function lerFechamento(id: string, html: string): { ok: true; fechamento:
 
   const iAbertoPor = depois("Aberto por:");
   const iFechadoPor = depois("Fechado por:");
-  const iAbertura = depois(/^Valor de Abertura/);
-  const abertura = numero(p[iAbertura + 1]);
-  if (iAbertura < 0 || abertura === null) return falta("o valor de abertura");
 
   // a tabela: cabeçalho de 4 colunas, depois linhas de 4 até "Total no Caixa"
+  // (modelo antigo) ou "Total de vendas" (modelo novo, desde 09/12/2026)
   const iCab = depois("Dif. R$");
-  const iTotal = depois("Total no Caixa");
+  const iTotal = depois(/^Total (no Caixa|de vendas)$/);
   if (iCab < 0 || iTotal < 0) return falta("a tabela de formas de pagamento");
   if ((iTotal - iCab - 1) % 4 !== 0) return { ok: false, erro: "a tabela de formas de pagamento veio com colunas a mais ou a menos" };
   const metodos: Linha[] = [];
@@ -110,6 +113,23 @@ export function lerFechamento(id: string, html: string): { ok: true; fechamento:
   }
   const total = numero(p[iTotal + 1]);
   if (total === null) return falta("o Total no Caixa");
+  if (!metodos.length) return { ok: false, erro: "a tabela veio sem formas de pagamento" };
+  if (!bate(metodos.reduce((s, m) => s + m.sistema, 0), total))
+    return { ok: false, erro: "a soma das formas de pagamento não bate com o total da tabela" };
+  const comuns = {
+    id,
+    aberto,
+    fechado,
+    abertoPor: iAbertoPor < 0 ? "" : p[iAbertoPor + 1],
+    fechadoPor: iFechadoPor < 0 ? "" : p[iFechadoPor + 1],
+    metodos,
+    total,
+  };
+  if (p[iTotal] === "Total de vendas") return modeloNovo(p, iTotal, comuns);
+
+  const iAbertura = depois(/^Valor de Abertura/);
+  const abertura = numero(p[iAbertura + 1]);
+  if (iAbertura < 0 || abertura === null) return falta("o valor de abertura");
 
   const iSangrias = depois("Sangrias", iTotal);
   const iReforcos = depois("Reforços", iTotal);
@@ -128,28 +148,73 @@ export function lerFechamento(id: string, html: string): { ok: true; fechamento:
   if (typeof reforcos === "string") return { ok: false, erro: `reforços: ${reforcos}` };
 
   // conferências: se o modelo do e-mail mudar, para aqui em vez de mostrar errado
-  const soma = (l: { valor: number }[]) => l.reduce((s, x) => s + x.valor, 0);
-  if (!metodos.length) return { ok: false, erro: "a tabela veio sem formas de pagamento" };
-  if (!bate(metodos.reduce((s, m) => s + m.sistema, 0), total))
-    return { ok: false, erro: "a soma das formas de pagamento não bate com o Total no Caixa" };
   if (!bate(soma(sangrias), totalSangrias)) return { ok: false, erro: "a soma das sangrias não bate com o total" };
   if (!bate(soma(reforcos), totalReforcos)) return { ok: false, erro: "a soma dos reforços não bate com o total" };
+
+  return { ok: true, fechamento: { ...comuns, abertura, sangrias, reforcos, fundoFinal, diferenca } };
+}
+
+const soma = (l: { valor: number }[]) => l.reduce((s, x) => s + x.valor, 0);
+
+/**
+ * O modelo que a Takeat manda desde o jantar de 09/12/2026. A linha
+ * "Dinheiro (vendas)" da tabela é só a venda em dinheiro; o dinheiro da gaveta
+ * vem embaixo, na seção "Fundo de caixa (dinheiro do troco)":
+ *   Abertura + Entradas − Sangrias = "Deveria ter no caixa" (o fundo);
+ *   vendas em dinheiro + fundo = "Dinheiro total na gaveta" (o esperado);
+ *   "Diferença" = contado − esperado.
+ * Exemplo real, almoço de 13/12/2026: abertura 102,00; sangrias 378,57
+ * (motoboy, inicio de caixa, alvorada); vendas em dinheiro 3145,60; gaveta
+ * 2869,03; diferença 16,97 (contou 2886,00).
+ */
+function modeloNovo(
+  p: string[],
+  iTotal: number,
+  comuns: Pick<Fechamento, "id" | "aberto" | "fechado" | "abertoPor" | "fechadoPor" | "metodos" | "total">,
+): { ok: true; fechamento: Fechamento } | { ok: false; erro: string } {
+  const achar = (re: RegExp) => p.findIndex((s, j) => j > iTotal && re.test(s));
+  const falta = (o: string) => ({ ok: false as const, erro: `não achei ${o} no e-mail` });
+  const iAbertura = achar(/^Abertura$/);
+  const iEntradas = achar(/Entradas$/);
+  const iSangrias = achar(/Sangrias$/);
+  const iDeveria = achar(/^Deveria ter no caixa/);
+  const iContou = achar(/^Você contou/);
+  const iDif = achar(/^Diferença/);
+  const iGaveta = achar(/^Dinheiro total na gaveta/);
+  if ([iAbertura, iEntradas, iSangrias, iDeveria, iDif, iGaveta].some((i) => i < 0))
+    return falta("a seção do fundo de caixa (abertura, entradas, sangrias, diferença ou gaveta)");
+  const [abertura, entradas, saidas, deveria, diferenca, gaveta] = [iAbertura, iEntradas, iSangrias, iDeveria, iDif, iGaveta].map(
+    (i) => numero(p[i + 1]),
+  );
+  if ([abertura, entradas, saidas, deveria, diferenca, gaveta].some((n) => n === null))
+    return falta("os valores do fundo de caixa");
+  const reforcos = movimentos(p, iEntradas + 2, iSangrias);
+  const sangrias = movimentos(p, iSangrias + 2, iDeveria);
+  if (typeof sangrias === "string") return { ok: false, erro: `sangrias: ${sangrias}` };
+  if (typeof reforcos === "string") return { ok: false, erro: `entradas: ${reforcos}` };
+
+  // conferências: se o modelo do e-mail mudar de novo, para aqui em vez de mostrar errado
+  const vendasDinheiro = comuns.metodos.find((m) => /^dinheiro/i.test(m.nome))?.sistema ?? 0;
+  if (!bate(soma(sangrias), Math.abs(saidas!))) return { ok: false, erro: "a soma das sangrias não bate com o total" };
+  if (!bate(soma(reforcos), Math.abs(entradas!))) return { ok: false, erro: "a soma das entradas não bate com o total" };
+  if (!bate(abertura! + Math.abs(entradas!) - Math.abs(saidas!), deveria!))
+    return { ok: false, erro: "abertura + entradas − sangrias não bate com o que deveria ter no caixa" };
+  if (!bate(vendasDinheiro + deveria!, gaveta!))
+    return { ok: false, erro: "vendas em dinheiro + fundo não bate com o dinheiro total na gaveta" };
+  if (iContou > 0 && !bate(numero(p[iContou + 1]) ?? NaN, deveria! + diferenca!))
+    return { ok: false, erro: "o que o caixa contou não bate com a diferença" };
 
   return {
     ok: true,
     fechamento: {
-      id,
-      aberto,
-      fechado,
-      abertoPor: iAbertoPor < 0 ? "" : p[iAbertoPor + 1],
-      fechadoPor: iFechadoPor < 0 ? "" : p[iFechadoPor + 1],
-      abertura,
-      metodos,
-      total,
+      ...comuns,
+      abertura: abertura!,
       sangrias,
       reforcos,
-      fundoFinal,
-      diferenca,
+      // o que o caixa contou na gaveta inteira, como no modelo antigo
+      fundoFinal: Math.round((gaveta! + diferenca!) * 100) / 100,
+      diferenca: diferenca!,
+      esperado: gaveta!,
     },
   };
 }
@@ -169,7 +234,8 @@ export function resumir(f: Fechamento) {
   let esperado = 0;
   for (const m of f.metodos) {
     const n = m.nome;
-    if (tem(n, /^dinheiro$/i)) esperado += m.sistema;
+    // "Dinheiro" (modelo antigo: já é a gaveta) ou "Dinheiro (vendas)" (novo: a gaveta vem em f.esperado)
+    if (tem(n, /^dinheiro\b/i)) esperado += f.esperado === undefined ? m.sistema : 0;
     // "Pagamento Online Takeat" e "Cartão de Crédito Online": pagos pela internet, não na maquininha
     else if (tem(n, /online/i)) grupos.online += m.sistema;
     else if (tem(n, /credito/i)) grupos.credito += m.sistema;
@@ -182,7 +248,7 @@ export function resumir(f: Fechamento) {
   const fundo = f.sangrias.filter(ehFundo);
   const r2 = (n: number) => Math.round(n * 100) / 100;
   for (const k of Object.keys(grupos) as (keyof typeof grupos)[]) grupos[k] = r2(grupos[k]);
-  esperado = r2(esperado);
+  esperado = r2(f.esperado ?? esperado);
   return {
     ...grupos,
     /** O que devia estar na gaveta: o "Sistema" do Dinheiro. */

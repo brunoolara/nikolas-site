@@ -30,8 +30,11 @@ async function lerArquivo(caminho: string): Promise<{ lista: Registro[]; etag?: 
 export async function guardar(mes: string, registro: Registro): Promise<boolean> {
   const caminho = arquivo(mes);
   for (let tentativa = 0; ; tentativa++) {
-    const { lista, etag } = await lerArquivo(caminho);
-    if (lista.some((r) => r.id === registro.id)) return false;
+    const { lista: lida, etag } = await lerArquivo(caminho);
+    const antes = lida.find((r) => r.id === registro.id);
+    // um e-mail que não deu para ler pode ser lido depois (o leitor aprendeu o modelo novo)
+    if (antes && !(ehIlegivel(antes) && !ehIlegivel(registro))) return false;
+    const lista = antes ? lida.filter((r) => r !== antes) : lida;
     try {
       await put(caminho, JSON.stringify([...lista, registro]), {
         access: "private",
