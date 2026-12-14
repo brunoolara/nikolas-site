@@ -7,6 +7,7 @@
 //   de pagamentos e as contas a prazo da equipe para quitar na Takeat.
 // - caixinha/pagamentos/INI_FIM.json: um pagamento de um ou mais dias.
 // - caixinha/ajustes.json: o valor da diária (sem o arquivo, DIARIA_PADRAO).
+// - caixinha/adiantamentos.json: os pedidos de adiantamento da equipe.
 //
 // Toda gravação relê o arquivo e regrava com ifMatch: se duas pessoas
 // mexerem ao mesmo tempo, a segunda relê e aplica a mudança por cima, e
@@ -17,6 +18,7 @@ import { del, get, lerVarios, put } from "@/lib/loja";
 import { forte } from "@/lib/etag";
 import { DIARIA_PADRAO, diaVazio, type Dia, type Estado, type Pagamento, type Pessoa } from "./tipos";
 import type { ChavePix } from "./pix";
+import type { Adiantamento } from "./adiantamento";
 
 // Em desenvolvimento o site usa a mesma loja da Vercel; a pasta separada
 // impede que um teste local apareça na caixinha de verdade.
@@ -24,6 +26,7 @@ const PASTA = process.env.NODE_ENV === "production" ? "caixinha" : "caixinha-tes
 const EQUIPE = `${PASTA}/equipe.json`;
 const ESTADO = `${PASTA}/estado.json`;
 const AJUSTES = `${PASTA}/ajustes.json`;
+const ADIANTAMENTOS = `${PASTA}/adiantamentos.json`;
 const arquivoDia = (data: string) => `${PASTA}/dias/${data}.json`;
 const arquivoPagamento = (id: string) => `${PASTA}/pagamentos/${id}.json`;
 
@@ -76,6 +79,14 @@ export async function gravarPixDe(pessoa: string, pix: ChavePix | null, por: str
 }
 
 /** Ajustes da Caixinha que o gestor muda na Equipe. */
+export async function lerAdiantamentos(): Promise<Adiantamento[]> {
+  return (await ler<Adiantamento[]>(ADIANTAMENTOS)).valor ?? [];
+}
+
+export function atualizarAdiantamentos(mudar: (lista: Adiantamento[]) => Adiantamento[]) {
+  return atualizar<Adiantamento[]>(ADIANTAMENTOS, () => [], mudar);
+}
+
 export type Ajustes = { diaria: number };
 
 export async function lerAjustes(): Promise<Ajustes> {

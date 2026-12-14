@@ -6,6 +6,12 @@
       "timezone": "America/Sao_Paulo",
       "path": "/api/notificacoes/cadastro",
       "requestMethod": "POST"
+    },
+    "lembrete-adiantamento": {
+      "schedule": "*/15 * * * *",
+      "timezone": "America/Sao_Paulo",
+      "path": "/api/notificacoes/adiantamentos",
+      "requestMethod": "POST"
     }
   }
 }

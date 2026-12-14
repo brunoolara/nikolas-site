@@ -28,7 +28,7 @@ import { lerEquipe } from "@/lib/caixinha/armazem";
 import { ehGestor, tiposDe } from "@/lib/notificacoes/armazem";
 import { chavePublica, pushConfigurado } from "@/lib/notificacoes/enviar";
 
-export type Secao = "inicio" | Area | "caixa" | "faturamento" | "cmv" | "acessos" | "avisos" | "perfil";
+export type Secao = "inicio" | Area | "adiantamentos" | "caixa" | "faturamento" | "cmv" | "acessos" | "avisos" | "perfil";
 
 type Item = {
   chave: Secao;
@@ -39,11 +39,25 @@ type Item = {
   master?: boolean;
   /** Master e gestores (ehGestor). */
   gestor?: boolean;
+  /** Quem está na equipe da Caixinha (login com pessoa) e os gestores. */
+  equipe?: boolean;
 };
 
 /** A pessoa vê este item? */
-export const podeVer = (i: { area?: Area; master?: boolean; gestor?: boolean }, s: Sessao, semNada = true) =>
-  i.master ? s.master : i.gestor ? ehGestor(s) : i.area ? s.areas.includes(i.area) : semNada;
+export const podeVer = (
+  i: { area?: Area; master?: boolean; gestor?: boolean; equipe?: boolean },
+  s: Sessao,
+  semNada = true,
+) =>
+  i.master
+    ? s.master
+    : i.gestor
+      ? ehGestor(s)
+      : i.equipe
+        ? Boolean(s.pessoa) || ehGestor(s)
+        : i.area
+          ? s.areas.includes(i.area)
+          : semNada;
 
 export const ITENS: Item[] = [
   { chave: "inicio", href: "/", nome: "Início", icone: "inicio" },
@@ -65,6 +79,7 @@ export const ITENS: Item[] = [
     icone: "caixinha",
     area: "minha-caixinha",
   },
+  { chave: "adiantamentos", href: "/adiantamentos", nome: "Adiantamento", icone: "adiantamento", equipe: true },
   { chave: "estoque", href: "/estoque", nome: "Estoque", icone: "estoque", area: "estoque" },
   { chave: "contas", href: "/contas", nome: "Contas", icone: "contas", area: "contas" },
   { chave: "faturamento", href: "/faturamento", nome: "Faturamento", icone: "faturamento", gestor: true },

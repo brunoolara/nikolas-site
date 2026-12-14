@@ -12,7 +12,16 @@ import { faltaConfigurarSenha, sessaoAtual } from "@/lib/acessos/sessao";
 import { contarNovos } from "@/lib/avisos";
 import type { Area } from "@/lib/acessos/areas";
 
-type Bloco = { href: string; nome: string; descricao: string; icone: NomeIcone; area?: Area; master?: boolean; gestor?: boolean };
+type Bloco = {
+  href: string;
+  nome: string;
+  descricao: string;
+  icone: NomeIcone;
+  area?: Area;
+  master?: boolean;
+  gestor?: boolean;
+  equipe?: boolean;
+};
 
 const BLOCOS: Bloco[] = [
   {
@@ -49,6 +58,13 @@ const BLOCOS: Bloco[] = [
     nome: "Minha caixinha",
     icone: "caixinha",
     descricao: "Os turnos em que você trabalhou, a sua parte da taxa, o seu consumo e os pagamentos.",
+  },
+  {
+    equipe: true,
+    href: "/adiantamentos",
+    nome: "Adiantamento",
+    icone: "adiantamento",
+    descricao: "Pedir um adiantamento por Pix; os gestores aprovam e marcam quando pagaram.",
   },
   {
     area: "operacao",

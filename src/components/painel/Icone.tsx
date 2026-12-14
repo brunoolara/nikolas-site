@@ -6,6 +6,7 @@ export type NomeIcone =
   | "cardapio"
   | "posts"
   | "caixinha"
+  | "adiantamento"
   | "acessos"
   | "registro"
   | "imprimir"
@@ -55,6 +56,12 @@ const TRACOS: Record<NomeIcone, React.ReactNode> = {
       <rect x="3" y="7" width="18" height="13" rx="2" />
       <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
       <path d="M12 11v5M9.5 13.5h5" />
+    </>
+  ),
+  adiantamento: (
+    <>
+      <rect x="2" y="6" width="20" height="12" rx="2" />
+      <path d="M12 9v6M14.5 10.2c-.4-.7-1.3-1.2-2.5-1.2-1.4 0-2.5.7-2.5 1.6 0 2.3 5 1.1 5 3.3 0 .9-1.1 1.6-2.5 1.6-1.2 0-2.1-.5-2.5-1.2" />
     </>
   ),
   acessos: (
