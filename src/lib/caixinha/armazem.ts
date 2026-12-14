@@ -3,8 +3,8 @@
 // - caixinha/equipe.json: quem entra no rateio.
 // - caixinha/dias/AAAA-MM-DD.json: presenças, taxa digitada, consumos e o
 //   fechamento do dia.
-// - caixinha/estado.json: saldos negativos, o último dia fechado e a lista
-//   de pagamentos.
+// - caixinha/estado.json: saldos negativos, o último dia fechado, a lista
+//   de pagamentos e as contas a prazo da equipe para quitar na Takeat.
 // - caixinha/pagamentos/INI_FIM.json: um pagamento de um ou mais dias.
 // - caixinha/ajustes.json: o valor da diária (sem o arquivo, DIARIA_PADRAO).
 //
@@ -111,6 +111,11 @@ export async function lerEstado(): Promise<Estado> {
 
 export function gravarEstado(estado: Estado) {
   return atualizar<Estado>(ESTADO, () => estado, () => estado);
+}
+
+/** Muda só uma parte do estado, por cima do que estiver gravado. */
+export function atualizarEstado(mudar: (estado: Estado) => Estado) {
+  return atualizar<Estado>(ESTADO, () => ({ saldos: {}, ultimoFechado: null }), mudar);
 }
 
 export async function lerPagamento(id: string): Promise<Pagamento | null> {

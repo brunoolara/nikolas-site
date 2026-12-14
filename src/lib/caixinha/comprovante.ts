@@ -9,6 +9,7 @@ import { rotuloData } from "@/lib/posts/tipos";
 import { lerDias, lerEquipe, lerEstado, lerPagamento } from "./armazem";
 import { cortesDoDia, taxasDoPeriodo } from "./takeat";
 import {
+  comConsumoTakeat,
   diasEntre,
   MAX_DIAS_PAGAMENTO,
   PAGAMENTO_ID,
@@ -77,10 +78,12 @@ export async function previaComprovante(
   if (dias.some((d) => d.fechamento)) return null;
   const turnosDe = (d: (typeof dias)[number]) => (turno ? [turno] : turnosAbertos(d));
   if (turno && !turnosAbertos(dias[0]).includes(turno)) return null;
-  const precisam = dias.filter((d) => turnosDe(d).some((t) => d.turnos[t].taxaManual === null)).map((d) => d.data);
+  // o consumo da equipe vem da Takeat mesmo com a taxa digitada
+  const precisam = dias.map((d) => d.data);
   const takeat = precisam.length ? await taxasDoPeriodo(precisam) : new Map();
-  const partes = dias.map((d) => {
-    const tk = takeat.get(d.data);
+  const partes = dias.map((lido) => {
+    const tk = takeat.get(lido.data);
+    const d = comConsumoTakeat(lido, tk?.ok ? tk.consumos : undefined, equipe);
     const taxa: Record<Turno, number> = { almoco: 0, jantar: 0 };
     for (const t of turnosDe(d)) taxa[t] = d.turnos[t].taxaManual ?? (tk?.ok ? tk.taxa[t] : 0);
     return { data: d.data, partes: partesDoDia(d, taxa, equipe, turnosDe(d), cortesDoDia(d, tk, turnosDe(d))) };

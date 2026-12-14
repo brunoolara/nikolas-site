@@ -12,12 +12,14 @@ import { lerAjustes, lerDia, lerEquipe, lerEstado, lerPagamento } from "@/lib/ca
 import { cortesDoDia, taxaDoDia } from "@/lib/caixinha/takeat";
 import {
   calcularDia,
+  comConsumoTakeat,
   idsDelivery,
   juntarPartes,
   partesDoDia,
   pctPadrao,
   reais,
   ROTULO_TURNO,
+  textoDaConta,
   TURNOS,
   turnoDoConsumo,
   turnosAbertos,
@@ -45,19 +47,21 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
     return q.size ? `/caixinha?${q}` : "/caixinha";
   };
 
-  const [registro, equipe, estado, ajustes] = await Promise.all([lerDia(data), lerEquipe(), lerEstado(), lerAjustes()]);
-  const fechado = registro.fechamento;
+  const [salvo, equipe, estado, ajustes] = await Promise.all([lerDia(data), lerEquipe(), lerEstado(), lerAjustes()]);
+  const fechado = salvo.fechamento;
   // turno pago sozinho antes (fica registrado mesmo depois de o dia fechar)
-  const tp = registro.turnoPago;
-  const abertos = turnosAbertos(registro);
+  const tp = salvo.turnoPago;
+  const abertos = turnosAbertos(salvo);
   const [pagamento, pagTurno] = await Promise.all([
     fechado ? lerPagamento(fechado.pagamento) : null,
     tp ? lerPagamento(tp.pagamento) : null,
   ]);
   // dia pago junto com outros: aqui aparece só a parte do dia, sem saldo
   const variosDias = Boolean(pagamento && pagamento.dias.length > 1);
-  const precisaTakeat = abertos.some((t) => registro.turnos[t].taxaManual === null);
-  const takeat = precisaTakeat ? await taxaDoDia(data) : null;
+  // dia aberto vai à Takeat mesmo com a taxa digitada: o consumo da equipe vem de lá
+  const takeat = abertos.length ? await taxaDoDia(data) : null;
+  // com o consumo da equipe lido da Takeat (ver comConsumoTakeat)
+  const registro = comConsumoTakeat(salvo, takeat?.ok ? takeat.consumos : undefined, equipe);
 
   const taxa = {} as Record<Turno, number>;
   for (const t of TURNOS) {
@@ -247,10 +251,14 @@ export default async function Caixinha({ searchParams }: PageProps<"/caixinha">)
           fechado={Boolean(fechado)}
           equipe={ativos.map((p) => ({ id: p.id, nome: p.nome }))}
           consumos={registro.consumos.map((c) => ({
-            ...c,
+            id: c.id,
+            valor: c.valor,
+            descricao: c.descricao,
             turno: turnoDoConsumo(c),
             nome: equipe.find((p) => p.id === c.pessoa)?.nome ?? "(removido)",
+            prazo: c.takeat ? textoDaConta(c.takeat) : null,
           }))}
+          falhaTakeat={takeat && !takeat.ok ? takeat.motivo : null}
           turnoPago={tp?.turno ?? null}
         />
 

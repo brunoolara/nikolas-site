@@ -22,11 +22,12 @@ import { conferirChavePix, resumoChave } from "@/lib/caixinha/pix";
 import { registrar } from "@/lib/registro";
 import { sessaoAtual } from "@/lib/acessos/sessao";
 import type { Resultado } from "@/lib/acessos/acoes";
-import { DATA, hoje, rotuloData } from "@/lib/posts/tipos";
+import { DATA, hoje, rotuloData, somarDias } from "@/lib/posts/tipos";
 import {
   apagarPagamento,
   atualizarDia,
   atualizarEquipe,
+  atualizarEstado,
   gravarEstado,
   gravarPagamento,
   gravarPixDe,
@@ -37,13 +38,16 @@ import {
   lerEstado,
   lerPagamento,
 } from "@/lib/caixinha/armazem";
-import { corteDoTurno, cortesDoDia, taxasDoPeriodo, type TaxaTakeat } from "@/lib/caixinha/takeat";
+import { clientesAPrazo, corteDoTurno, cortesDoDia, taxasDoPeriodo, type TaxaTakeat } from "@/lib/caixinha/takeat";
 import { porNoPc, responsaveis } from "@/lib/caixinha/responsaveis";
 import { turnoDoPc } from "@/lib/caixinha/turno-pc";
 import {
   arredondar,
+  comConsumoTakeat,
+  contasAQuitar,
   diasEntre,
   idPagamento,
+  juntarAQuitar,
   juntarPartes,
   MAX_DIAS_PAGAMENTO,
   PAGAMENTO_ID,
@@ -52,9 +56,11 @@ import {
   reais,
   ROTULO_TURNO,
   somarPagamento,
+  telefoneLimpo,
   TURNOS,
   turnoDoConsumo,
   turnosAbertos,
+  type Consumo,
   type Cortes,
   type Dia,
   type Estado,
@@ -83,7 +89,9 @@ function avisarDepois(f: Fechamento) {
 function avisarNaoPagoDepois(data: string, turnos: Turno[], por: string) {
   after(async () => {
     try {
-      const [dia, equipe] = await Promise.all([lerDia(data), lerEquipe()]);
+      const [lido, equipe, takeat] = await Promise.all([lerDia(data), lerEquipe(), taxasDoPeriodo([data])]);
+      const tk = takeat.get(data);
+      const dia = comConsumoTakeat(lido, tk?.ok ? tk.consumos : undefined, equipe);
       const taxa: Record<Turno, number> = { almoco: 0, jantar: 0 };
       const cortes: Cortes = {};
       for (const t of turnos) {
@@ -464,21 +472,27 @@ export async function acaoRemoverConsumo(data: string, id: string) {
  * a da Takeat; turno sem ninguém e sem taxa fica com zero. Só olha os turnos
  * que vão ser pagos (os outros ficam com zero). Devolve o motivo se algum dia
  * não puder fechar. `cortes`: a parte de cada taxa que entra no delivery.
+ * `dias`: os dias com o consumo da equipe lido da Takeat (ver comConsumoTakeat);
+ * sem a Takeat não fecha: o consumo a prazo da equipe se perderia.
  */
 async function taxasParaFechar(
-  dias: Dia[],
+  lidos: Dia[],
+  equipe: Pessoa[],
   turnosDe: (dia: Dia) => Turno[] = turnosAbertos,
 ): Promise<
-  | { ok: true; taxas: Map<string, Record<Turno, number>>; cortes: Map<string, Cortes> }
+  | { ok: true; taxas: Map<string, Record<Turno, number>>; cortes: Map<string, Cortes>; dias: Dia[] }
   | { ok: false; mensagem: string }
 > {
-  const precisam = dias.filter((d) => turnosDe(d).some((t) => d.turnos[t].taxaManual === null)).map((d) => d.data);
+  const precisam = lidos.filter((d) => turnosDe(d).length).map((d) => d.data);
   // no fechamento hoje e ontem são buscados de novo, sem a memória de alguns minutos
   const takeat = precisam.length ? await taxasDoPeriodo(precisam, true) : new Map<string, TaxaTakeat>();
   const taxas = new Map<string, Record<Turno, number>>();
   const cortes = new Map<string, Cortes>();
-  for (const dia of dias) {
-    const tk = takeat.get(dia.data);
+  const dias: Dia[] = [];
+  for (const lido of lidos) {
+    const tk = takeat.get(lido.data);
+    const dia = comConsumoTakeat(lido, tk?.ok ? tk.consumos : undefined, equipe);
+    dias.push(dia);
     cortes.set(dia.data, cortesDoDia(dia, tk, turnosDe(dia)));
     const taxa: Record<Turno, number> = { almoco: 0, jantar: 0 };
     for (const t of turnosDe(dia)) {
@@ -497,9 +511,26 @@ async function taxasParaFechar(
       if (ninguem && (taxa[t] > 0 || dia.turnos[t].adicional))
         return { ok: false, mensagem: `${quando} teve taxa e ninguém marcado. Marque quem trabalhou antes de fechar.` };
     }
+    if (turnosDe(dia).length && !tk?.ok)
+      return {
+        ok: false,
+        mensagem: `${rotuloData(dia.data)}: sem o consumo da equipe da Takeat (${tk && !tk.ok ? tk.motivo : "sem resposta"}). Tente de novo em instantes.`,
+      };
     taxas.set(dia.data, taxa);
   }
-  return { ok: true, taxas, cortes };
+  return { ok: true, taxas, cortes, dias };
+}
+
+/**
+ * O consumo da Takeat dos turnos pagos fica gravado no dia: depois de pago, o
+ * valor não muda mais se a comanda mudar na Takeat.
+ */
+function gravarConsumoTakeat(atual: Dia, lido: Dia, turnos: Turno[]): Consumo[] {
+  const gravadas = new Set(atual.consumos.map((c) => c.takeat?.comanda));
+  return [
+    ...atual.consumos,
+    ...lido.consumos.filter((c) => c.takeat && !gravadas.has(c.takeat.comanda) && turnos.includes(turnoDoConsumo(c))),
+  ];
 }
 
 /**
@@ -520,12 +551,14 @@ async function fecharPeriodo(nome: string, ini: string, fim: string): Promise<Re
   if (fim > hoje()) return { ok: false, mensagem: "O período não pode passar de hoje." };
 
   try {
-    const [dias, estado, equipe] = await Promise.all([Promise.all(datas.map(lerDia)), lerEstado(), lerEquipe()]);
-    const jaFechado = dias.find((d) => d.fechamento);
+    const [lidos, estado, equipe] = await Promise.all([Promise.all(datas.map(lerDia)), lerEstado(), lerEquipe()]);
+    const jaFechado = lidos.find((d) => d.fechamento);
     if (jaFechado) return { ok: false, mensagem: `${rotuloData(jaFechado.data)} já está fechado.` };
 
-    const r = await taxasParaFechar(dias);
+    const r = await taxasParaFechar(lidos, equipe);
     if (!r.ok) return r;
+    // com o consumo da equipe que veio da Takeat
+    const dias = r.dias;
 
     const id = idPagamento(ini, fim);
     const em = new Date().toISOString();
@@ -535,6 +568,8 @@ async function fecharPeriodo(nome: string, ini: string, fim: string): Promise<Re
     );
     const linhas = somarPagamento(partes, estado.saldos);
     const saldos = saldosDepois(estado, linhas);
+    // o Prazo da equipe descontado agora fica esperando a baixa na Takeat
+    const quitar = dias.flatMap((d, i) => contasAQuitar(lidos[i], d, turnosAbertos(d), id, equipe));
 
     await gravarPagamento({
       id,
@@ -560,6 +595,7 @@ async function fecharPeriodo(nome: string, ini: string, fim: string): Promise<Re
           if (tp) taxa[tp.turno] = tp.taxa;
           return {
             ...atual,
+            consumos: gravarConsumoTakeat(atual, d, turnosAbertos(d)),
             fechamento: { em, por: nome, taxa, partes: tp ? juntarPartes(tp.partes, partes[i]) : partes[i], pagamento: id },
           };
         }),
@@ -571,6 +607,7 @@ async function fecharPeriodo(nome: string, ini: string, fim: string): Promise<Re
       // fechar um dia antigo não volta o "último dia fechado" para trás
       ultimoFechado: estado.ultimoFechado && estado.ultimoFechado > fim ? estado.ultimoFechado : fim,
       pagamentos: [...(estado.pagamentos ?? []).filter((p) => p !== id), id],
+      quitar: juntarAQuitar(estado.quitar, quitar),
     });
     // um dia só: se um turno já tinha sido pago, este fechamento completou o dia
     const tp = datas.length === 1 ? dias[0].turnoPago : undefined;
@@ -623,14 +660,15 @@ async function fecharTurno(nome: string, data: string, turno: string): Promise<R
   if (data > hoje()) return { ok: false, mensagem: "Não dá para pagar um dia que ainda não chegou." };
 
   try {
-    const [dia, estado, equipe] = await Promise.all([lerDia(data), lerEstado(), lerEquipe()]);
-    if (dia.fechamento) return { ok: false, mensagem: "Este dia já foi fechado." };
-    if (dia.turnoPago?.turno === turno) return { ok: false, mensagem: `O ${ROTULO_TURNO[turno].toLowerCase()} já foi pago.` };
+    const [lido, estado, equipe] = await Promise.all([lerDia(data), lerEstado(), lerEquipe()]);
+    if (lido.fechamento) return { ok: false, mensagem: "Este dia já foi fechado." };
+    if (lido.turnoPago?.turno === turno) return { ok: false, mensagem: `O ${ROTULO_TURNO[turno].toLowerCase()} já foi pago.` };
     // o outro turno já foi pago: este é o resto do dia
-    if (dia.turnoPago) return fecharPeriodo(nome, data, data);
+    if (lido.turnoPago) return fecharPeriodo(nome, data, data);
 
-    const r = await taxasParaFechar([dia], () => [turno]);
+    const r = await taxasParaFechar([lido], equipe, () => [turno]);
     if (!r.ok) return r;
+    const dia = r.dias[0];
     const taxa = r.taxas.get(data)!;
     const partes = partesDoDia(dia, taxa, equipe, [turno], r.cortes.get(data));
     const linhas = somarPagamento([partes], estado.saldos);
@@ -655,7 +693,11 @@ async function fecharTurno(nome: string, data: string, turno: string): Promise<R
         corrida = true;
         return atual;
       }
-      return { ...atual, turnoPago: { turno, em, por: nome, taxa: taxa[turno], partes, pagamento: id } };
+      return {
+        ...atual,
+        consumos: gravarConsumoTakeat(atual, dia, [turno]),
+        turnoPago: { turno, em, por: nome, taxa: taxa[turno], partes, pagamento: id },
+      };
     });
     if (corrida) {
       await apagarPagamento(id);
@@ -665,6 +707,7 @@ async function fecharTurno(nome: string, data: string, turno: string): Promise<R
       saldos: saldosDepois(estado, linhas),
       ultimoFechado: estado.ultimoFechado,
       pagamentos: [...(estado.pagamentos ?? []).filter((p) => p !== id), id],
+      quitar: juntarAQuitar(estado.quitar, contasAQuitar(lido, dia, [turno], id, equipe)),
     });
     avisarDepois({
       id,
@@ -701,6 +744,9 @@ export async function acaoReabrirPagamento(id: string): Promise<Resultado> {
           if (pag.turno) {
             if (copia.turnoPago?.pagamento === id) delete copia.turnoPago;
           } else delete copia.fechamento;
+          // o consumo da Takeat dos turnos reabertos volta a vir da Takeat (a comanda pode ter mudado)
+          const reabertos = turnosAbertos(copia);
+          copia.consumos = copia.consumos.filter((c) => !c.takeat || !reabertos.includes(turnoDoConsumo(c)));
           return copia;
         }),
       ),
@@ -709,6 +755,8 @@ export async function acaoReabrirPagamento(id: string): Promise<Resultado> {
       saldos: pag.saldosAntes,
       ultimoFechado: pag.turno ? estado.ultimoFechado : pag.fechadoAntes,
       pagamentos: (estado.pagamentos ?? []).filter((p) => p !== id),
+      // o desconto foi desfeito: a conta ainda não quitada sai da lista (volta quando pagar de novo)
+      quitar: (estado.quitar ?? []).filter((q) => q.quitada || q.pagamento !== id),
     });
     await apagarPagamento(id);
     revalidatePath("/caixinha", "layout");
@@ -722,6 +770,38 @@ export async function acaoReabrirPagamento(id: string): Promise<Resultado> {
     };
   } catch (erro) {
     console.error("caixinha: falha ao reabrir", erro);
+    return { ok: false, mensagem: FALHA };
+  }
+}
+
+/**
+ * "Quitei na Takeat": as contas a prazo (ids das comandas) foram quitadas lá.
+ * Com `desfazer`, voltam a ficar para quitar.
+ */
+export async function acaoQuitei(comandas: number[], desfazer = false): Promise<Resultado> {
+  const por = await quem();
+  if (!por) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  if (!Array.isArray(comandas) || !comandas.length || !comandas.every((c) => Number.isInteger(c) && c > 0))
+    return { ok: false, mensagem: "Pedido inválido." };
+  try {
+    const em = new Date().toISOString();
+    let mudou = 0;
+    await atualizarEstado((e) => ({
+      ...e,
+      quitar: (e.quitar ?? []).map((q) => {
+        if (!comandas.includes(q.comanda) || Boolean(q.quitada) !== desfazer) return q;
+        mudou += 1;
+        if (!desfazer) return { ...q, quitada: { em, por } };
+        const volta = { ...q };
+        delete volta.quitada;
+        return volta;
+      }),
+    }));
+    revalidatePath("/caixinha", "layout");
+    if (!mudou) return { ok: false, mensagem: "Essas contas já tinham mudado. A tela foi atualizada." };
+    return { ok: true, mensagem: desfazer ? "Voltou para a lista de quitar." : "Marcado como quitado na Takeat." };
+  } catch (erro) {
+    console.error("caixinha: falha ao marcar a quitação", erro);
     return { ok: false, mensagem: FALHA };
   }
 }
@@ -791,13 +871,24 @@ const pctValido = (v: number | null | undefined) => v == null || (Number.isInteg
 
 export async function acaoAlterarPessoa(
   id: string,
-  mudanca: { nome?: string; ativo?: boolean; parte?: number | null; parteDomingo?: number | null; freelancerPadrao?: boolean },
+  mudanca: {
+    nome?: string;
+    ativo?: boolean;
+    parte?: number | null;
+    parteDomingo?: number | null;
+    freelancerPadrao?: boolean;
+    /** Telefone do cadastro na Takeat ("" ou null tira); `cliente` é o nome desse cadastro, se veio da lista. */
+    telefone?: string | null;
+    cliente?: string;
+  },
 ): Promise<Resultado> {
   if (!(await quem())) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
   const nome = mudanca.nome?.trim().replace(/\s+/g, " ");
   if (mudanca.nome !== undefined && !nome) return { ok: false, mensagem: "Coloque o nome." };
   if (!pctValido(mudanca.parte) || !pctValido(mudanca.parteDomingo))
     return { ok: false, mensagem: "O % vai de 1 a 100." };
+  const tel = mudanca.telefone == null ? mudanca.telefone : telefoneLimpo(mudanca.telefone);
+  if (tel && (tel.length < 10 || tel.length > 11)) return { ok: false, mensagem: "Telefone com DDD, só os números." };
   // null tira a regra (volta a 100%, ou ao % de todo dia no domingo)
   const comParte = <T extends { parte?: number; parteDomingo?: number }>(p: T): T => {
     const novo = { ...p };
@@ -817,21 +908,52 @@ export async function acaoAlterarPessoa(
     else delete novo.freelancerPadrao;
     return novo;
   };
+  // cadastro na Takeat: o Prazo desse telefone é da pessoa ("" ou null tira)
+  const cliente = mudanca.cliente?.trim().slice(0, 80);
+  const comTelefone = (p: Pessoa): Pessoa => {
+    if (tel === undefined) return p;
+    const novo = { ...p };
+    delete novo.telefone;
+    delete novo.clienteTakeat;
+    if (tel) novo.telefone = tel;
+    if (tel && cliente) novo.clienteTakeat = cliente;
+    return novo;
+  };
   try {
-    await atualizarEquipe((equipe) =>
-      equipe.map((p) =>
+    let repetido = "";
+    await atualizarEquipe((equipe) => {
+      repetido = tel ? (equipe.find((p) => p.id !== id && p.telefone === tel)?.nome ?? "") : "";
+      if (repetido) return equipe;
+      return equipe.map((p) =>
         p.id === id
-          ? comFreela(
-              comParte({ ...p, ...(nome ? { nome } : {}), ...(mudanca.ativo !== undefined ? { ativo: mudanca.ativo } : {}) }),
+          ? comTelefone(
+              comFreela(
+                comParte({ ...p, ...(nome ? { nome } : {}), ...(mudanca.ativo !== undefined ? { ativo: mudanca.ativo } : {}) }),
+              ),
             )
           : p,
-      ),
-    );
+      );
+    });
+    if (repetido) return { ok: false, mensagem: `Esse telefone já está com ${repetido}.` };
     revalidatePath("/caixinha", "layout");
     return { ok: true, mensagem: "Salvo." };
   } catch (erro) {
     console.error("caixinha: falha ao gravar a equipe", erro);
     return { ok: false, mensagem: FALHA };
+  }
+}
+
+/** Os clientes que compraram a Prazo nos últimos 30 dias, para ligar alguém da Equipe ao cadastro na Takeat. */
+export async function acaoClientesAPrazo(): Promise<
+  { ok: true; clientes: { telefone: string; nome: string; vezes: number }[] } | { ok: false; mensagem: string }
+> {
+  if (!(await quem())) return { ok: false, mensagem: "Sessão expirada. Entre de novo." };
+  try {
+    const fim = hoje();
+    return { ok: true, clientes: await clientesAPrazo(somarDias(fim, -29), fim) };
+  } catch (erro) {
+    console.error("caixinha: falha ao ler os clientes a prazo", erro);
+    return { ok: false, mensagem: "A Takeat não respondeu agora. Tente de novo ou digite o telefone." };
   }
 }
 

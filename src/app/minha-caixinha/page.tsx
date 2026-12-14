@@ -122,6 +122,7 @@ function CartaoDia({ dia }: { dia: MeuDia }) {
               <p>
                 Consumo{c.descricao ? `: ${c.descricao}` : ""}
               </p>
+              {c.conta ? <p className="mt-0.5 text-xs text-cafe">{c.conta}</p> : null}
               <p className="mt-0.5 text-xs text-cafe">
                 Descontado no {ROTULO_TURNO[c.turno].toLowerCase()}
                 {c.aberto ? " · em aberto" : ""}

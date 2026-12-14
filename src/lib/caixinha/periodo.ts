@@ -6,6 +6,7 @@ import { rotuloData } from "@/lib/posts/tipos";
 import { lerDias, lerEquipe } from "./armazem";
 import { cortesDoDia, taxasDoPeriodo } from "./takeat";
 import {
+  comConsumoTakeat,
   diasEntre,
   MAX_DIAS_PAGAMENTO,
   PARTE_EQUIPE,
@@ -34,16 +35,19 @@ export async function montarPeriodo(ini: string, fim: string, estado: Estado) {
   if (datas.length > MAX_DIAS_PAGAMENTO) problemas.push(`Um pagamento cobre no máximo ${MAX_DIAS_PAGAMENTO} dias.`);
 
   const usados = datas.slice(0, MAX_DIAS_PAGAMENTO);
-  const [dias, equipe] = await Promise.all([lerDias(usados), lerEquipe()]);
-  const abertos = dias.filter((d) => !d.fechamento);
-  const precisam = abertos.filter((d) => turnosAbertos(d).some((t) => d.turnos[t].taxaManual === null)).map((d) => d.data);
+  const [lidos, equipe] = await Promise.all([lerDias(usados), lerEquipe()]);
+  // dia aberto vai à Takeat mesmo com a taxa digitada: o consumo da equipe vem de lá
+  const precisam = lidos.filter((d) => turnosAbertos(d).length).map((d) => d.data);
   const takeat = precisam.length && !problemas.length ? await taxasDoPeriodo(precisam) : new Map();
 
   // dia a dia: taxa de cada turno, quem trabalhou e o que impede de fechar
-  const resumo = dias.map((d) => {
-    const tk = takeat.get(d.data);
+  const resumo = lidos.map((lido) => {
+    const tk = takeat.get(lido.data);
+    const d = comConsumoTakeat(lido, tk?.ok ? tk.consumos : undefined, equipe);
     const taxa = {} as Record<Turno, number>;
     const avisos: string[] = [];
+    if (!d.fechamento && !problemas.length && !tk?.ok)
+      avisos.push("Sem o consumo da equipe da Takeat: tente de novo em instantes");
     for (const t of TURNOS) {
       // turno já pago à parte: não entra neste pagamento
       if (!d.fechamento && d.turnoPago?.turno === t) {

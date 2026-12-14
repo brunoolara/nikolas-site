@@ -6,6 +6,11 @@
 // pago além do consumo, limitado ao total com serviço. Ficam fora comandas
 // canceladas, delivery e as que ainda não têm pagamento. O turno é o da
 // ABERTURA da mesa (start_time): mesa aberta no almoço fica inteira no almoço.
+//
+// O Prazo de cada comanda com cliente volta à parte (ConsumoTakeat em
+// tipos.ts): o do cliente ligado a alguém da Equipe é consumo da equipe e é
+// descontado da caixinha. A taxa não muda: comanda a prazo com serviço entra
+// na taxa como qualquer outra.
 
 import "server-only";
 import { mensagemDe, takeatGet } from "@/lib/takeat/cliente";
@@ -15,7 +20,9 @@ import {
   corteDelivery,
   CORTE_DESDE,
   ehDomingo,
+  telefoneLimpo,
   TURNOS,
+  type ConsumoTakeat,
   type Cortes,
   type Dia,
   type Turno,
@@ -34,6 +41,8 @@ export type TaxaTakeat =
       comandas: Record<Turno, number>;
       /** A parte da taxa que veio de mesas fechadas até o corte do delivery. */
       ateCorte: Record<Turno, number>;
+      /** O Prazo das comandas com cliente (o da equipe é separado em comConsumoTakeat). */
+      consumos: ConsumoTakeat[];
     }
   | { ok: false; motivo: string };
 
@@ -90,14 +99,92 @@ export function corteDoTurno(data: string, turno: TurnoDia, t: Turno, tk: TaxaTa
 export const cortesDoDia = (dia: Dia, tk: TaxaTakeat | null | undefined, turnos: Turno[] = TURNOS): Cortes =>
   Object.fromEntries(turnos.map((t) => [t, corteDoTurno(dia.data, dia.turnos[t], t, tk)]));
 
+/** Pagamento "Prazo" (conta a prazo do cliente). */
+const ehPrazo = (p: Comanda["payments"][number]) =>
+  p.payment_method?.keyword === "prazo" || /prazo/i.test(p.payment_method?.name ?? "");
+const valorDe = (p: Comanda["payments"][number]) => Number(p.payment_value) || 0;
+const cancelada = (c: Comanda) => c.status === "canceled" || Boolean(c.delivery_canceled_at);
+
 function taxaDaComanda(c: Comanda): number {
-  if (c.status === "canceled" || c.delivery_canceled_at || c.is_delivery) return 0;
+  if (cancelada(c) || c.is_delivery) return 0;
   const pagamentos = c.payments ?? [];
   if (!pagamentos.length) return 0;
-  const pago = pagamentos.reduce((s, p) => s + (Number(p.payment_value) || 0), 0);
+  const pago = pagamentos.reduce((s, p) => s + valorDe(p), 0);
   const consumo = Number(c.total_price) || 0;
   const comServico = Number(c.total_service_price) || consumo;
   return Math.max(0, Math.min(pago, comServico) - consumo);
+}
+
+/** "2× Pipoca Doce Gourmet (Ninho)": os itens não cancelados da comanda. */
+function itensDa(c: Comanda): string[] {
+  const itens: string[] = [];
+  for (const b of c.bills ?? [])
+    for (const k of b.order_baskets ?? []) {
+      if (k.canceled_at) continue;
+      for (const o of k.orders ?? []) {
+        if (o.canceled_at || !o.product) continue;
+        const comps = [
+          ...new Set(
+            (o.complement_categories ?? []).flatMap((cc) =>
+              (cc.order_complements ?? []).map((oc) => oc.complement?.name).filter((n): n is string => Boolean(n)),
+            ),
+          ),
+        ];
+        const qtd = Number(o.amount) || 1;
+        itens.push(`${qtd !== 1 ? `${qtd}× ` : ""}${o.product.name}${comps.length ? ` (${comps.join(", ")})` : ""}`);
+      }
+    }
+  return itens;
+}
+
+/** O cliente da comanda (o da primeira conta que tem cliente). */
+const clienteDa = (c: Comanda) => (c.bills ?? []).find((b) => b.buyer)?.buyer ?? null;
+
+/**
+ * O que foi a Prazo numa comanda com cliente, em partes: primeiro a taxa de
+ * entrega, depois o consumo (até o consumo da comanda) e o resto, que é taxa
+ * de serviço. Sem Prazo ou sem telefone do cliente: null.
+ */
+function consumoDaComanda(c: Comanda, turno: Turno): ConsumoTakeat | null {
+  if (cancelada(c)) return null;
+  const prazo = arredondar((c.payments ?? []).filter(ehPrazo).reduce((s, p) => s + valorDe(p), 0));
+  if (prazo <= 0) return null;
+  const cliente = clienteDa(c);
+  const telefone = telefoneLimpo(cliente?.phone);
+  if (!telefone) return null;
+  const entrega = arredondar(Math.min(prazo, c.is_delivery ? Number(c.delivery_tax_price) || 0 : 0));
+  const consumo = arredondar(Math.min(prazo - entrega, Number(c.total_price) || 0));
+  const servico = arredondar(prazo - entrega - consumo);
+  return {
+    comanda: c.id,
+    em: c.start_time,
+    turno,
+    nome: cliente?.name?.trim() || null,
+    telefone,
+    itens: itensDa(c),
+    consumo,
+    entrega,
+    ...(servico > 0 ? { servico } : {}),
+  };
+}
+
+/**
+ * Os clientes que compraram a Prazo de `ini` a `fim`, para ligar alguém da
+ * Equipe ao cadastro dela na Takeat sem digitar o telefone.
+ */
+export async function clientesAPrazo(ini: string, fim: string): Promise<{ telefone: string; nome: string; vezes: number }[]> {
+  const comandas = await comandasDoPeriodo(ini, fim);
+  const porTelefone = new Map<string, { telefone: string; nome: string; vezes: number }>();
+  for (const c of comandas) {
+    if (cancelada(c) || !(c.payments ?? []).some(ehPrazo)) continue;
+    const cliente = clienteDa(c);
+    const telefone = telefoneLimpo(cliente?.phone);
+    if (!telefone) continue;
+    const x = porTelefone.get(telefone) ?? { telefone, nome: cliente?.name?.trim() || "Sem nome", vezes: 0 };
+    x.vezes += 1;
+    porTelefone.set(telefone, x);
+  }
+  return [...porTelefone.values()].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
 }
 
 // Cada clique na Caixinha redesenha a página, então a taxa de cada dia fica
@@ -141,15 +228,22 @@ function somarTaxas(comandas: Comanda[], dias: string[]): Map<string, TaxaTakeat
   const conta = new Map(
     dias.map((d) => [
       d,
-      { taxa: { almoco: 0, jantar: 0 }, quantas: { almoco: 0, jantar: 0 }, ateCorte: { almoco: 0, jantar: 0 } },
+      {
+        taxa: { almoco: 0, jantar: 0 },
+        quantas: { almoco: 0, jantar: 0 },
+        ateCorte: { almoco: 0, jantar: 0 },
+        consumos: [] as ConsumoTakeat[],
+      },
     ]),
   );
   for (const c of comandas) {
-    const valor = taxaDaComanda(c);
-    if (!valor || !c.start_time) continue;
-    const lugar = classificar(c.start_time);
+    const lugar = c.start_time ? classificar(c.start_time) : null;
     const dia = lugar && conta.get(lugar.data);
     if (!lugar || !dia) continue;
+    const consumo = consumoDaComanda(c, lugar.turno);
+    if (consumo) dia.consumos.push(consumo);
+    const valor = taxaDaComanda(c);
+    if (!valor) continue;
     dia.taxa[lugar.turno] += valor;
     dia.quantas[lugar.turno] += 1;
     if (fechouAteOCorte(c, lugar)) dia.ateCorte[lugar.turno] += valor;
@@ -162,6 +256,7 @@ function somarTaxas(comandas: Comanda[], dias: string[]): Map<string, TaxaTakeat
         taxa: { almoco: arredondar(x.taxa.almoco), jantar: arredondar(x.taxa.jantar) },
         comandas: x.quantas,
         ateCorte: { almoco: arredondar(x.ateCorte.almoco), jantar: arredondar(x.ateCorte.jantar) },
+        consumos: x.consumos,
       },
     ]),
   );

@@ -25,6 +25,8 @@ export default async function PaginaEquipe() {
       freelancerPadrao: Boolean(p.freelancerPadrao),
       parte: p.parte ?? 100,
       parteDomingo: p.parteDomingo ?? null,
+      telefone: p.telefone ?? "",
+      clienteTakeat: p.clienteTakeat ?? "",
       saldo: estado.saldos[p.id] ?? 0,
       pix: p.pix ? { rotulo: ROTULO_PIX[p.pix.tipo], mostrar: mostrarChave(p.pix) } : null,
     }));

@@ -1,7 +1,9 @@
 "use client";
 
-// Consumo do funcionário no dia: entra cheio, descontado da caixinha, no
-// pagamento do turno em que foi lançado (o turno já vem pelo horário).
+// Consumo do funcionário no dia, descontado da caixinha no pagamento do turno.
+// O lançado à mão entra como foi digitado (o turno já vem pelo horário). O da
+// Takeat (comanda a Prazo no nome de alguém da Equipe) vem com 10% de desconto
+// no consumo e não sai daqui: para tirar, muda a comanda na Takeat.
 
 import { useState, useTransition } from "react";
 import { reais, ROTULO_TURNO, TURNOS, type Turno } from "@/lib/caixinha/tipos";
@@ -11,7 +13,17 @@ type Props = {
   data: string;
   fechado: boolean;
   equipe: { id: string; nome: string }[];
-  consumos: { id: string; nome: string; valor: number; descricao: string; turno: Turno }[];
+  consumos: {
+    id: string;
+    nome: string;
+    valor: number;
+    descricao: string;
+    turno: Turno;
+    /** Da Takeat (conta a prazo): a conta com o desconto. */
+    prazo: string | null;
+  }[];
+  /** A Takeat não respondeu: o consumo de lá não aparece. */
+  falhaTakeat: string | null;
   /** Turno já pago: não aceita consumo novo nem tira os dele. */
   turnoPago: Turno | null;
 };
@@ -26,7 +38,7 @@ function turnoAgora(): Turno {
 
 const numero = (texto: string) => Number(texto.replace(/\./g, "").replace(",", "."));
 
-export default function Consumos({ data, fechado, equipe, consumos, turnoPago }: Props) {
+export default function Consumos({ data, fechado, equipe, consumos, falhaTakeat, turnoPago }: Props) {
   const [pessoa, setPessoa] = useState("");
   const [turno, setTurno] = useState<Turno>(() => {
     const t = turnoAgora();
@@ -63,19 +75,29 @@ export default function Consumos({ data, fechado, equipe, consumos, turnoPago }:
         <h3 className="p-cartao-titulo">Consumo da equipe</h3>
         {consumos.length ? <span className="p-selo tabular-nums">{reais(total)}</span> : null}
       </div>
-      <p className="text-sm text-cafe">Descontado cheio da caixinha de quem consumiu.</p>
+      <p className="text-sm text-cafe">
+        Descontado da caixinha de quem consumiu. Da Takeat (comanda a Prazo no nome de alguém da Equipe): com 10% de
+        desconto no consumo. Lançado à mão: do jeito que foi digitado.
+      </p>
+      {falhaTakeat ? (
+        <p className="p-aviso p-aviso-erro mt-3">Não consegui ler o consumo da equipe na Takeat agora ({falhaTakeat}).</p>
+      ) : null}
 
       {consumos.length ? (
         <ul className="mt-3 divide-y divide-linha/70 text-sm">
           {consumos.map((c) => (
             <li key={c.id} className="flex items-center gap-2 py-2">
-              <span className="min-w-0 flex-1 truncate">
-                {c.nome}
-                {c.descricao ? <span className="text-cafe"> · {c.descricao}</span> : null}
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">
+                  {c.nome}
+                  {c.descricao ? <span className="text-cafe"> · {c.descricao}</span> : null}
+                </span>
+                {c.prazo ? <span className="block text-xs text-cafe">{c.prazo}</span> : null}
               </span>
+              {c.prazo ? <span className="p-selo p-selo-verde">Prazo</span> : null}
               <span className="p-selo">{ROTULO_TURNO[c.turno]}</span>
               <span className="tabular-nums">{reais(c.valor)}</span>
-              {fechado || c.turno === turnoPago ? null : (
+              {fechado || c.turno === turnoPago || c.prazo ? null : (
                 <button
                   type="button"
                   disabled={ocupado}

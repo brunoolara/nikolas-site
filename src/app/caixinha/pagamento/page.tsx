@@ -6,16 +6,57 @@ import Link from "next/link";
 import Cabecalho from "@/components/painel/Cabecalho";
 import { exigir } from "@/lib/acessos/sessao";
 import { DATA, hoje, rotuloData, somarDias } from "@/lib/posts/tipos";
-import { lerDias, lerEstado, lerPagamento } from "@/lib/caixinha/armazem";
+import { lerDias, lerEquipe, lerEstado, lerPagamento } from "@/lib/caixinha/armazem";
 import { curto, montarPeriodo, taxasNoPagamento } from "@/lib/caixinha/periodo";
-import { lerIdPagamento, PAGAMENTO_ID, reais, ROTULO_TURNO, TURNOS } from "@/lib/caixinha/tipos";
+import {
+  arredondar,
+  lerIdPagamento,
+  PAGAMENTO_ID,
+  reais,
+  ROTULO_TURNO,
+  TURNOS,
+  type AQuitar,
+  type Pessoa,
+} from "@/lib/caixinha/tipos";
 import Abas from "../Abas";
 import EscolherPeriodo from "../EscolherPeriodo";
 import TabelaPagamento from "../TabelaPagamento";
 import Comprovantes from "../Comprovantes";
 import { BotaoPdf, FecharPeriodo, ReabrirPagamento } from "./Botoes";
+import QuitarTakeat, { type GrupoAQuitar } from "./QuitarTakeat";
 
 const linkDia = (d: string) => (d === hoje() ? "/caixinha" : `/caixinha?dia=${d}`);
+
+/** O dia "AAAA-MM-DD" de um horário ISO, no fuso do restaurante. */
+const diaLocal = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(iso));
+
+/**
+ * A lista de quitar, por pessoa: as pendentes juntas; as quitadas, por quem
+ * quitou e quando (cada "Quitei" é um grupo, para o Desfazer).
+ */
+function gruposAQuitar(lista: AQuitar[], equipe: Pessoa[], quitadas: boolean): GrupoAQuitar[] {
+  const grupos = new Map<string, GrupoAQuitar>();
+  for (const q of lista) {
+    if (Boolean(q.quitada) !== quitadas) continue;
+    const chave = q.quitada ? `${q.pessoa}|${q.quitada.em}` : q.pessoa;
+    const g = grupos.get(chave) ?? {
+      chave,
+      nome: equipe.find((p) => p.id === q.pessoa)?.nome ?? "(removido)",
+      cliente: q.cliente,
+      comandas: [],
+      contas: [],
+      prazo: 0,
+      descontado: 0,
+      ...(q.quitada ? { quitada: `${curto(diaLocal(q.quitada.em))} por ${q.quitada.por}` } : {}),
+    };
+    g.comandas.push(q.comanda);
+    g.contas.push(`${curto(q.data)}: ${reais(q.prazo)}`);
+    g.prazo = arredondar(g.prazo + q.prazo);
+    g.descontado = arredondar(g.descontado + q.descontado);
+    grupos.set(chave, g);
+  }
+  return [...grupos.values()];
+}
 
 function segundaDe(d: string) {
   const [a, m, n] = d.split("-").map(Number);
@@ -58,6 +99,7 @@ export default async function Pagamento({ searchParams }: PageProps<"/caixinha/p
     { rotulo: "Ontem", ini: ontem, fim: ontem },
   ];
   const anteriores = [...(estado.pagamentos ?? [])].reverse().slice(0, 8);
+  const equipe = estado.quitar?.length ? await lerEquipe() : [];
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:py-10">
@@ -66,6 +108,10 @@ export default async function Pagamento({ searchParams }: PageProps<"/caixinha/p
         descricao="Escolha o primeiro e o último dia para pagar vários dias juntos. O consumo e o saldo de cada um contam no total do período."
       />
       <Abas atual="pagamento" master={sessao.master} />
+      <QuitarTakeat
+        pendentes={gruposAQuitar(estado.quitar ?? [], equipe, false)}
+        quitadas={gruposAQuitar(estado.quitar ?? [], equipe, true)}
+      />
       <EscolherPeriodo acao="/caixinha/pagamento" ini={ini} fim={fim} max={dia} atalhos={atalhos} />
 
       {problemas.map((p) => (
