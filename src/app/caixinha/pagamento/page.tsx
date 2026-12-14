@@ -85,7 +85,7 @@ export default async function Pagamento({ searchParams }: PageProps<"/caixinha/p
   let fim = typeof busca.fim === "string" && DATA.test(busca.fim) ? busca.fim : dia;
   if (fim > dia) fim = dia;
   if (ini > fim) [ini, fim] = [fim, ini];
-  const { datas, problemas, resumo, comAviso, linhas, taxaTotal, adicionalTotal, paraAEquipe, total, podeFechar } = await montarPeriodo(
+  const { datas, problemas, resumo, comAviso, linhas, taxaTotal, adicionalTotal, paraAEquipe, total, podeFechar, diasDe } = await montarPeriodo(
     ini,
     fim,
     estado,
@@ -165,7 +165,7 @@ export default async function Pagamento({ searchParams }: PageProps<"/caixinha/p
       <section className="p-cartao mt-6 p-5">
         <h3 className="p-cartao-titulo">Pagamento do período</h3>
         {linhas.length ? (
-          <TabelaPagamento modo="pagamento" linhas={linhas} />
+          <TabelaPagamento modo="pagamento" linhas={linhas} diasDe={diasDe} />
         ) : (
           <p className="mt-2 text-sm text-cafe">Ninguém marcado nesses dias ainda.</p>
         )}

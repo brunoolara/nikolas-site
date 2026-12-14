@@ -240,6 +240,17 @@ export type LinhaPagamento = {
 /** O que cada pessoa ganhou e consumiu num dia, sem saldo (o saldo é do pagamento). */
 export type ParteDia = { pessoa: string; nome: string; almoco: number; jantar: number; consumo: number };
 
+/** Um dia de uma pessoa no período, para conferir na tabela: os turnos em que estava, a parte e o consumo. */
+export type DiaDaPessoa = {
+  data: string;
+  /** "seg, 07/12" */
+  rotulo: string;
+  turnos: { turno: Turno; valor: number; pct: number }[];
+  consumo: number;
+  /** O que foi consumido (a descrição de cada consumo). */
+  consumos: string[];
+};
+
 /** Um turno pago sozinho, antes do dia fechar. Fica no dia mesmo depois de fechado. */
 export type TurnoPago = {
   turno: Turno;

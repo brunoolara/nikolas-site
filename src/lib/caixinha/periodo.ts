@@ -16,6 +16,7 @@ import {
   turnoDoConsumo,
   turnosAbertos,
   type Dia,
+  type DiaDaPessoa,
   type Estado,
   type Turno,
 } from "./tipos";
@@ -92,7 +93,32 @@ export async function montarPeriodo(ini: string, fim: string, estado: Estado) {
   const total = linhas.reduce((s, l) => s + l.pagar, 0);
   const podeFechar = !problemas.length && !comAviso.length && datas.length > 0;
 
-  return { datas, problemas, resumo, comAviso, linhas, taxaTotal, adicionalTotal, paraAEquipe, total, podeFechar };
+  // de cada pessoa, dia a dia: os turnos em que estava marcada (com a parte e o %) e o consumo
+  const diasDe: Record<string, DiaDaPessoa[]> = {};
+  for (const r of resumo) {
+    const turnos = TURNOS.filter((t) => t !== r.pagoAntes);
+    const ids = new Set([
+      ...r.partes.map((p) => p.pessoa),
+      ...turnos.flatMap((t) => r.dia.turnos[t].presencas.filter((p) => p.pct > 0).map((p) => p.id)),
+    ]);
+    for (const id of ids) {
+      const parte = r.partes.find((p) => p.pessoa === id);
+      (diasDe[id] ??= []).push({
+        data: r.dia.data,
+        rotulo: curto(r.dia.data),
+        turnos: turnos.flatMap((t) => {
+          const presenca = r.dia.turnos[t].presencas.find((p) => p.id === id && p.pct > 0);
+          return presenca ? [{ turno: t, valor: parte?.[t] ?? 0, pct: presenca.pct }] : [];
+        }),
+        consumo: parte?.consumo ?? 0,
+        consumos: r.dia.consumos
+          .filter((c) => c.pessoa === id && turnoDoConsumo(c) !== r.pagoAntes && c.descricao)
+          .map((c) => c.descricao),
+      });
+    }
+  }
+
+  return { datas, problemas, resumo, comAviso, linhas, taxaTotal, adicionalTotal, paraAEquipe, total, podeFechar, diasDe };
 }
 
 /** A taxa de cada turno que entrou neste pagamento, num dia dele. */
