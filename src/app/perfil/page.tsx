@@ -72,7 +72,9 @@ export default async function Perfil() {
         ) : null}
       </section>
 
-      {!sessao.master ? <MeusDados nome={sessao.nome} cpf={eu?.cpf ?? ""} celular={eu?.celular ?? ""} /> : null}
+      {!sessao.master ? (
+        <MeusDados nome={sessao.nome} cpf={eu?.cpf ?? ""} celular={eu?.celular ?? ""} obrigatorio={Boolean(sessao.pessoa)} />
+      ) : null}
 
       {!sessao.master ? <MinhaSenha /> : null}
 
@@ -80,11 +82,12 @@ export default async function Perfil() {
         <section className="p-cartao mt-4 p-5">
           <h2 className="p-cartao-titulo">Chave Pix da caixinha</h2>
           <p className="mt-1 text-sm text-cafe">
-            Para quem paga a caixinha copiar a sua chave na hora. Só quem cuida da Caixinha vê.
+            Obrigatória. Para quem paga a caixinha copiar a sua chave na hora. Só quem cuida da Caixinha vê.
           </p>
           <EditorPix
             atual={pix ? { rotulo: ROTULO_PIX[pix.tipo], mostrar: mostrarChave(pix) } : null}
             acao={acaoMinhaChavePix}
+            obrigatoria
           />
         </section>
       ) : null}

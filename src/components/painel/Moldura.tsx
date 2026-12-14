@@ -6,6 +6,8 @@
 // com todas as áreas; embaixo ficam fixos os cinco botões do dia a dia
 // (Início, Ao vivo, Criar, Avisos e Perfil).
 // Para funcionário com notificações desligadas no aparelho, abre o aviso que pede para ativar.
+// Antes disso, quem está na equipe da Caixinha sem CPF, celular ou chave Pix
+// vê o pop-up do cadastro obrigatório (só ele, para não abrir dois de uma vez).
 
 import { Suspense } from "react";
 import Link from "next/link";
@@ -19,6 +21,10 @@ import MenuLateral from "./MenuLateral";
 import BarraInferior, { type Atalho } from "./BarraInferior";
 import AvisoNotificacoes from "./AvisoNotificacoes";
 import Abertura from "./Abertura";
+import CadastroObrigatorio from "./CadastroObrigatorio";
+import { faltaNoCadastro } from "@/lib/acessos/cadastro";
+import { lerUsuarios } from "@/lib/acessos/usuarios";
+import { lerEquipe } from "@/lib/caixinha/armazem";
 import { ehGestor, tiposDe } from "@/lib/notificacoes/armazem";
 import { chavePublica, pushConfigurado } from "@/lib/notificacoes/enviar";
 
@@ -94,6 +100,19 @@ async function Contador({ sessao }: { sessao: Sessao }) {
   );
 }
 
+/** O pop-up que cabe agora: o cadastro obrigatório ou, com ele completo, o das notificações. */
+async function Pendencias({ sessao, atual }: { sessao: Sessao; atual: Secao }) {
+  if (sessao.pessoa) {
+    const [usuarios, equipe] = await Promise.all([lerUsuarios(), lerEquipe()]);
+    const u = usuarios.find((x) => x.usuario === sessao.usuario);
+    const falta = u ? faltaNoCadastro(u, equipe) : [];
+    if (falta.length) return <CadastroObrigatorio falta={falta} />;
+  }
+  return !sessao.master && atual !== "perfil" && pushConfigurado() && tiposDe(sessao).length ? (
+    <AvisoNotificacoes chavePublica={chavePublica()} />
+  ) : null;
+}
+
 export default async function Moldura({ atual }: { atual: Secao }) {
   const sessao = await sessaoAtual();
   if (!sessao) return null;
@@ -153,9 +172,9 @@ export default async function Moldura({ atual }: { atual: Secao }) {
         </div>
       </header>
 
-      {!sessao.master && atual !== "perfil" && pushConfigurado() && tiposDe(sessao).length ? (
-        <AvisoNotificacoes chavePublica={chavePublica()} />
-      ) : null}
+      <Suspense fallback={null}>
+        <Pendencias sessao={sessao} atual={atual} />
+      </Suspense>
 
       <BarraInferior
         atual={atual}

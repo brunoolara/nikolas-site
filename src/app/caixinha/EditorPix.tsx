@@ -10,14 +10,14 @@ import { conferirChavePix, ROTULO_PIX, TIPOS_PIX, type TipoChavePix } from "@/li
 
 type Resposta = { ok: boolean; mensagem: string };
 
-const EXEMPLO: Record<TipoChavePix, string> = {
+export const EXEMPLO: Record<TipoChavePix, string> = {
   cpf: "000.000.000-00",
   celular: "(35) 99999-9999",
   email: "nome@email.com",
   aleatoria: "0000aaaa-00aa-00aa-00aa-000000aaaaaa",
   cnpj: "00.000.000/0000-00",
 };
-const TECLADO: Record<TipoChavePix, "numeric" | "tel" | "email" | "text"> = {
+export const TECLADO: Record<TipoChavePix, "numeric" | "tel" | "email" | "text"> = {
   cpf: "numeric",
   celular: "tel",
   email: "email",
@@ -29,12 +29,15 @@ export default function EditorPix({
   atual,
   acao,
   compacto = false,
+  obrigatoria = false,
 }: {
   /** A chave já cadastrada, pronta para mostrar. */
   atual: { rotulo: string; mostrar: string } | null;
   acao: (tipo: string | null, chave: string) => Promise<Resposta>;
   /** Na lista da Equipe: uma linha só, o formulário abre ao tocar. */
   compacto?: boolean;
+  /** No Perfil de quem está na equipe: só troca, não tira. */
+  obrigatoria?: boolean;
 }) {
   const [aberto, setAberto] = useState(!compacto && !atual);
   const [tipo, setTipo] = useState<TipoChavePix>("cpf");
@@ -79,7 +82,7 @@ export default function EditorPix({
             <button type="button" disabled={ocupado} onClick={() => setAberto(true)} className="p-btn p-btn-fantasma p-btn-sm">
               {atual ? "Trocar" : "Cadastrar chave Pix"}
             </button>
-            {atual ? (
+            {atual && !obrigatoria ? (
               <button type="button" disabled={ocupado} onClick={tirar} className="p-btn p-btn-fantasma p-btn-sm">
                 Tirar
               </button>

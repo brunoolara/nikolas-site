@@ -22,3 +22,13 @@ export const mostrarCpf = (cpf: string) => cpf.replace(/^(\d{3})(\d{3})(\d{3})(\
 
 export const mostrarCelular = (cel: string) =>
   cel.length === 11 ? cel.replace(/^(\d{2})(\d{5})(\d{4})$/, "($1) $2-$3") : cel.replace(/^(\d{2})(\d{4})(\d{4})$/, "($1) $2-$3");
+
+// vão formatando enquanto a pessoa digita: 123.456.789-01 e (35) 99999-9999
+export function digitandoCpf(v: string) {
+  const d = soDigitos(v).slice(0, 11);
+  return d.length === 11 ? mostrarCpf(d) : d;
+}
+export function digitandoCelular(v: string) {
+  const d = soDigitos(v).slice(0, 11);
+  return d.length >= 10 ? mostrarCelular(d) : d;
+}
