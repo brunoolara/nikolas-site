@@ -24,6 +24,7 @@ import TabelaPagamento from "../TabelaPagamento";
 import Comprovantes from "../Comprovantes";
 import { BotaoPdf, FecharPeriodo, ReabrirPagamento } from "./Botoes";
 import QuitarTakeat, { type GrupoAQuitar } from "./QuitarTakeat";
+import LerPlanilhaPrazo from "./LerPlanilhaPrazo";
 
 const linkDia = (d: string) => (d === hoje() ? "/caixinha" : `/caixinha?dia=${d}`);
 
@@ -119,6 +120,9 @@ export default async function Pagamento({ searchParams }: PageProps<"/caixinha/p
           {p}
         </p>
       ))}
+
+      {/* antes de pagar: o consumo entra em dia ainda não pago */}
+      {resumo.some((r) => !r.dia.fechamento) ? <LerPlanilhaPrazo ini={ini} /> : null}
 
       <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Numero titulo="Dias" valor={String(datas.length)} sub={`${rotuloData(ini)} a ${rotuloData(fim)}`} />

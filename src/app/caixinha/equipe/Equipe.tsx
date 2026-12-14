@@ -3,7 +3,6 @@
 import { useState, useTransition } from "react";
 import { acaoAdicionarPessoa, acaoAlterarPessoa, acaoPixDaPessoa, acaoValorDiaria } from "../acoes";
 import EditorPix from "../EditorPix";
-import ClienteTakeat from "./ClienteTakeat";
 
 type Pessoa = {
   id: string;
@@ -17,10 +16,6 @@ type Pessoa = {
   parte: number;
   /** % no domingo; null = o mesmo de todo dia. */
   parteDomingo: number | null;
-  /** Telefone do cadastro na Takeat (o Prazo dele é dela); "" = sem. */
-  telefone: string;
-  /** O nome desse cadastro na Takeat; "" = não se sabe. */
-  clienteTakeat: string;
   saldoTexto: string;
   pix: { rotulo: string; mostrar: string } | null;
 };
@@ -36,7 +31,6 @@ export default function Equipe({ pessoas, valorDiaria }: { pessoas: Pessoa[]; va
   const [editando, setEditando] = useState<{ id: string; nome: string } | null>(null);
   const [aviso, setAviso] = useState("");
   const [ocupado, iniciar] = useTransition();
-  const ligados = Object.fromEntries(pessoas.filter((p) => p.telefone).map((p) => [p.telefone, p.nome]));
 
   function rodar(acao: () => Promise<{ ok: boolean; mensagem: string }>, depois?: () => void) {
     iniciar(async () => {
@@ -193,13 +187,6 @@ export default function Equipe({ pessoas, valorDiaria }: { pessoas: Pessoa[]; va
                       />
                       Sempre freelancer
                     </label>
-                    <ClienteTakeat
-                      pessoa={p.id}
-                      telefone={p.telefone}
-                      cliente={p.clienteTakeat}
-                      ligados={ligados}
-                      avisar={setAviso}
-                    />
                   </span>
                   )}
                   <button type="button" className="p-btn p-btn-secundario p-btn-sm" onClick={() => setEditando({ id: p.id, nome: p.nome })}>

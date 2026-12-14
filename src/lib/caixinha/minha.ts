@@ -16,7 +16,6 @@ import { lerDias, lerEquipe, lerEstado, lerPagamento } from "./armazem";
 import { corteDoTurno, taxasDoPeriodo } from "./takeat";
 import { hoje, somarDias } from "@/lib/posts/tipos";
 import {
-  comConsumoTakeat,
   diasEntre,
   idsDelivery,
   partesDoDia,
@@ -165,15 +164,17 @@ export function montarMinha(
 export async function lerMinhaCaixinha(pessoa: string): Promise<MinhaCaixinha> {
   const fim = hoje();
   const ini = somarDias(fim, -(DIAS_MINHA - 1));
-  const [lidos, equipe, estado] = await Promise.all([lerDias(diasEntre(ini, fim)), lerEquipe(), lerEstado()]);
+  const [dias, equipe, estado] = await Promise.all([lerDias(diasEntre(ini, fim)), lerEquipe(), lerEstado()]);
 
-  // a Takeat de todo dia com turno aberto: a taxa (se não foi digitada) e o consumo da equipe
-  const precisam = lidos.filter((d) => turnosAbertos(d).length).map((d) => d.data);
+  // a taxa da Takeat só dos turnos abertos em que a pessoa trabalhou e que não têm taxa digitada
+  const precisam = dias
+    .filter((d) =>
+      turnosAbertos(d).some(
+        (t) => d.turnos[t].taxaManual === null && d.turnos[t].presencas.some((p) => p.id === pessoa && p.pct > 0),
+      ),
+    )
+    .map((d) => d.data);
   const takeat = precisam.length ? await taxasDoPeriodo(precisam) : new Map();
-  const dias = lidos.map((d) => {
-    const tk = takeat.get(d.data);
-    return comConsumoTakeat(d, tk?.ok ? tk.consumos : undefined, equipe);
-  });
   const taxaAberta: TaxaAberta = (d, t) => {
     const manual = d.turnos[t].taxaManual;
     if (manual !== null) return { taxa: manual, corte: null };

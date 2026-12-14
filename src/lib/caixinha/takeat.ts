@@ -7,10 +7,9 @@
 // canceladas, delivery e as que ainda não têm pagamento. O turno é o da
 // ABERTURA da mesa (start_time): mesa aberta no almoço fica inteira no almoço.
 //
-// O Prazo de cada comanda com cliente volta à parte (ConsumoTakeat em
-// tipos.ts): o do cliente ligado a alguém da Equipe é consumo da equipe e é
-// descontado da caixinha. A taxa não muda: comanda a prazo com serviço entra
-// na taxa como qualquer outra.
+// O consumo a prazo da equipe vem da planilha das contas a prazo (ver
+// tipos.ts); aqui só se lê cada comanda dela, para os itens e as partes. A
+// taxa não muda: comanda a prazo com serviço entra na taxa como qualquer outra.
 
 import "server-only";
 import { mensagemDe, takeatGet } from "@/lib/takeat/cliente";
@@ -20,11 +19,10 @@ import {
   corteDelivery,
   CORTE_DESDE,
   ehDomingo,
-  telefoneLimpo,
   TURNOS,
-  type ConsumoTakeat,
   type Cortes,
   type Dia,
+  type PartesPrazo,
   type Turno,
   type TurnoDia,
 } from "./tipos";
@@ -41,8 +39,6 @@ export type TaxaTakeat =
       comandas: Record<Turno, number>;
       /** A parte da taxa que veio de mesas fechadas até o corte do delivery. */
       ateCorte: Record<Turno, number>;
-      /** O Prazo das comandas com cliente (o da equipe é separado em comConsumoTakeat). */
-      consumos: ConsumoTakeat[];
     }
   | { ok: false; motivo: string };
 
@@ -99,9 +95,6 @@ export function corteDoTurno(data: string, turno: TurnoDia, t: Turno, tk: TaxaTa
 export const cortesDoDia = (dia: Dia, tk: TaxaTakeat | null | undefined, turnos: Turno[] = TURNOS): Cortes =>
   Object.fromEntries(turnos.map((t) => [t, corteDoTurno(dia.data, dia.turnos[t], t, tk)]));
 
-/** Pagamento "Prazo" (conta a prazo do cliente). */
-const ehPrazo = (p: Comanda["payments"][number]) =>
-  p.payment_method?.keyword === "prazo" || /prazo/i.test(p.payment_method?.name ?? "");
 const valorDe = (p: Comanda["payments"][number]) => Number(p.payment_value) || 0;
 const cancelada = (c: Comanda) => c.status === "canceled" || Boolean(c.delivery_canceled_at);
 
@@ -137,54 +130,29 @@ function itensDa(c: Comanda): string[] {
   return itens;
 }
 
-/** O cliente da comanda (o da primeira conta que tem cliente). */
-const clienteDa = (c: Comanda) => (c.bills ?? []).find((b) => b.buyer)?.buyer ?? null;
-
 /**
- * O que foi a Prazo numa comanda com cliente, em partes: primeiro a taxa de
+ * Uma comanda da planilha das contas a prazo, lida da Takeat: o dia e o turno
+ * na Caixinha, os itens e o `valor` a prazo em partes: primeiro a taxa de
  * entrega, depois o consumo (até o consumo da comanda) e o resto, que é taxa
- * de serviço. Sem Prazo ou sem telefone do cliente: null.
+ * de serviço.
  */
-function consumoDaComanda(c: Comanda, turno: Turno): ConsumoTakeat | null {
-  if (cancelada(c)) return null;
-  const prazo = arredondar((c.payments ?? []).filter(ehPrazo).reduce((s, p) => s + valorDe(p), 0));
-  if (prazo <= 0) return null;
-  const cliente = clienteDa(c);
-  const telefone = telefoneLimpo(cliente?.phone);
-  if (!telefone) return null;
-  const entrega = arredondar(Math.min(prazo, c.is_delivery ? Number(c.delivery_tax_price) || 0 : 0));
-  const consumo = arredondar(Math.min(prazo - entrega, Number(c.total_price) || 0));
-  const servico = arredondar(prazo - entrega - consumo);
+export async function comandaAPrazo(
+  id: number,
+  valor: number,
+): Promise<{ data: string; turno: Turno; em: string; itens: string[]; partes: PartesPrazo } | null> {
+  const corpo = await takeatGet<Comanda | { data?: Comanda }>(`/v1/table-sessions/${id}`, {}, "essencial");
+  const c = "payments" in corpo ? corpo : corpo.data;
+  const lugar = c?.start_time ? classificar(c.start_time) : null;
+  if (!c || !lugar) return null;
+  const entrega = arredondar(Math.min(valor, c.is_delivery ? Number(c.delivery_tax_price) || 0 : 0));
+  const consumo = arredondar(Math.min(valor - entrega, Number(c.total_price) || 0));
+  const servico = arredondar(valor - entrega - consumo);
   return {
-    comanda: c.id,
+    ...lugar,
     em: c.start_time,
-    turno,
-    nome: cliente?.name?.trim() || null,
-    telefone,
     itens: itensDa(c),
-    consumo,
-    entrega,
-    ...(servico > 0 ? { servico } : {}),
+    partes: { consumo, entrega, ...(servico > 0 ? { servico } : {}) },
   };
-}
-
-/**
- * Os clientes que compraram a Prazo de `ini` a `fim`, para ligar alguém da
- * Equipe ao cadastro dela na Takeat sem digitar o telefone.
- */
-export async function clientesAPrazo(ini: string, fim: string): Promise<{ telefone: string; nome: string; vezes: number }[]> {
-  const comandas = await comandasDoPeriodo(ini, fim);
-  const porTelefone = new Map<string, { telefone: string; nome: string; vezes: number }>();
-  for (const c of comandas) {
-    if (cancelada(c) || !(c.payments ?? []).some(ehPrazo)) continue;
-    const cliente = clienteDa(c);
-    const telefone = telefoneLimpo(cliente?.phone);
-    if (!telefone) continue;
-    const x = porTelefone.get(telefone) ?? { telefone, nome: cliente?.name?.trim() || "Sem nome", vezes: 0 };
-    x.vezes += 1;
-    porTelefone.set(telefone, x);
-  }
-  return [...porTelefone.values()].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
 }
 
 // Cada clique na Caixinha redesenha a página, então a taxa de cada dia fica
@@ -232,7 +200,6 @@ function somarTaxas(comandas: Comanda[], dias: string[]): Map<string, TaxaTakeat
         taxa: { almoco: 0, jantar: 0 },
         quantas: { almoco: 0, jantar: 0 },
         ateCorte: { almoco: 0, jantar: 0 },
-        consumos: [] as ConsumoTakeat[],
       },
     ]),
   );
@@ -240,8 +207,6 @@ function somarTaxas(comandas: Comanda[], dias: string[]): Map<string, TaxaTakeat
     const lugar = c.start_time ? classificar(c.start_time) : null;
     const dia = lugar && conta.get(lugar.data);
     if (!lugar || !dia) continue;
-    const consumo = consumoDaComanda(c, lugar.turno);
-    if (consumo) dia.consumos.push(consumo);
     const valor = taxaDaComanda(c);
     if (!valor) continue;
     dia.taxa[lugar.turno] += valor;
@@ -256,7 +221,6 @@ function somarTaxas(comandas: Comanda[], dias: string[]): Map<string, TaxaTakeat
         taxa: { almoco: arredondar(x.taxa.almoco), jantar: arredondar(x.taxa.jantar) },
         comandas: x.quantas,
         ateCorte: { almoco: arredondar(x.ateCorte.almoco), jantar: arredondar(x.ateCorte.jantar) },
-        consumos: x.consumos,
       },
     ]),
   );

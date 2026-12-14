@@ -39,15 +39,16 @@
 //   "Freelancer" no turno, mas nunca mostra o valor. O valor fica gravado
 //   na presença ao ligar: mudar o valor da diária não mexe no que passou.
 // - Consumo da equipe pela Takeat (Bruno, 13/12/2026): a comanda do
-//   funcionário é fechada a Prazo, no nome dele como cliente (os clientes
-//   também usam o Prazo). O gestor liga, na Equipe, cada pessoa ao telefone
-//   do cadastro dela na Takeat; o Prazo desse cliente é descontado da
-//   caixinha com 10% de desconto no consumo (entrega e taxa de serviço, se
-//   tiverem, entram cheias). Prazo de quem não está ligado é de cliente e
-//   fica de fora. Enquanto o turno está aberto, o consumo vem da Takeat a
-//   cada leitura; quando o turno é pago, fica gravado no dia e entra na lista
-//   "Quitar na Takeat" (Estado.quitar), porque a API não dá baixa em conta a
-//   prazo: alguém quita lá e marca aqui. O consumo lançado à mão continua
+//   funcionário é fechada a Prazo na conta "Nome (Funcionário)" dele, em
+//   Cadastros › Contas a prazo da Takeat. A API não mostra essas contas (e a
+//   comanda de mesa a Prazo vem sem cliente), então o gestor baixa lá a
+//   planilha das contas a prazo e envia em Pagar período: cada consumo das
+//   contas "(Funcionário)" entra no dia da comanda (ou no primeiro dia do
+//   período, se o dia dela já foi pago) com 10% de desconto no consumo;
+//   entrega e taxa de serviço entram cheias. Comanda já lida não entra de
+//   novo, nem se o consumo for tirado. Ao pagar, entra na lista "Quitar na
+//   Takeat" (Estado.quitar), porque a API não dá baixa em conta a prazo:
+//   alguém quita lá e marca aqui. O consumo lançado à mão continua
 //   descontado do jeito que foi digitado.
 //
 // Sem código de servidor aqui: as telas do navegador também usam.
@@ -75,10 +76,6 @@ export type Pessoa = {
   freelancer?: true;
   /** Da equipe, mas sempre trabalha como freelancer: ao ser marcada num turno, já entra com a diária. */
   freelancerPadrao?: true;
-  /** Telefone do cadastro dela como cliente na Takeat (só dígitos, sem o 55): o Prazo desse cliente é dela. */
-  telefone?: string;
-  /** O nome desse cadastro na Takeat, quando foi escolhido na lista (para mostrar). */
-  clienteTakeat?: string;
 };
 
 /** 0 = domingo, 6 = sábado. */
@@ -183,7 +180,7 @@ export type Consumo = {
   criadoEm: string;
   /** Turno em que é descontado (sem turno = jantar). */
   turno?: Turno;
-  /** Veio de uma comanda a prazo da Takeat (ver ConsumoTakeat); `valor` já tem o desconto. */
+  /** Veio de uma conta a prazo da Takeat (planilha lida em Pagar período); `valor` já tem o desconto. */
   takeat?: PartesPrazo & { comanda: number; /** O cliente da comanda na Takeat. */ cliente?: string };
 };
 
@@ -199,23 +196,11 @@ export const DESCONTO_CONSUMO = 0.1;
  */
 export type PartesPrazo = { consumo: number; entrega: number; servico?: number };
 
-/** Uma comanda da Takeat com pagamento a Prazo e cliente com telefone (lida em takeat.ts). */
-export type ConsumoTakeat = PartesPrazo & {
-  comanda: number;
-  /** Abertura da comanda. */
-  em: string;
-  turno: Turno;
-  /** O cliente da comanda. */
-  nome: string | null;
-  telefone: string;
-  itens: string[];
-};
+/** A conta a prazo da equipe na Takeat: "Lorena (Funcionário)". */
+export const CONTA_FUNCIONARIO = /\s*\(funcion[aá]ri[oa]\)\s*$/i;
 
-/** Só os dígitos, sem o 55 do Brasil, para comparar telefones. */
-export function telefoneLimpo(t: string | null | undefined): string {
-  const d = (t ?? "").replace(/\D/g, "");
-  return d.length >= 12 && d.startsWith("55") ? d.slice(2) : d;
-}
+/** Comanda a prazo de antes disso foi descontada à mão (novembro de 2026) e não entra pela planilha. */
+export const PRAZO_DESDE = "2026-12-01";
 
 /** O valor a prazo na Takeat, o desconto e o que sai da caixinha. */
 export function contaTakeat(c: PartesPrazo) {
@@ -322,39 +307,6 @@ export type Dia = {
 export const turnosAbertos = (dia: Dia): Turno[] =>
   dia.fechamento ? [] : TURNOS.filter((t) => dia.turnoPago?.turno !== t);
 
-/**
- * O dia com o consumo da equipe lido da Takeat: o Prazo dos clientes ligados
- * a alguém da Equipe pelo telefone (o resto é Prazo de cliente). Entra só em
- * turno aberto: a comanda de um turno já pago vai para o outro turno, se ele
- * ainda estiver aberto. Comanda já gravada no dia (turno pago) não entra de novo.
- */
-export function comConsumoTakeat(dia: Dia, lidos: ConsumoTakeat[] | undefined, equipe: Pessoa[]): Dia {
-  const abertos = turnosAbertos(dia);
-  const gravadas = new Set(dia.consumos.map((c) => c.takeat?.comanda));
-  const novos: Consumo[] = [];
-  for (const l of lidos ?? []) {
-    const turno = abertos.includes(l.turno) ? l.turno : abertos[0];
-    const pessoa = equipe.find((p) => p.telefone && p.telefone === l.telefone)?.id;
-    if (!turno || !pessoa || gravadas.has(l.comanda)) continue;
-    novos.push({
-      id: `takeat-${l.comanda}`,
-      pessoa,
-      valor: contaTakeat(l).valor,
-      descricao: l.itens.join(", "),
-      criadoEm: l.em,
-      turno,
-      takeat: {
-        comanda: l.comanda,
-        ...(l.nome ? { cliente: l.nome } : {}),
-        consumo: l.consumo,
-        entrega: l.entrega,
-        ...(l.servico ? { servico: l.servico } : {}),
-      },
-    });
-  }
-  return novos.length ? { ...dia, consumos: [...dia.consumos, ...novos] } : dia;
-}
-
 /** Uma conta a prazo da equipe já descontada na caixinha, esperando a baixa na Takeat. */
 export type AQuitar = {
   comanda: number;
@@ -384,15 +336,10 @@ export function juntarAQuitar(lista: AQuitar[] | undefined, novas: AQuitar[], ag
   return [...atuais, ...novas.filter((q) => !ja.has(q.comanda))];
 }
 
-/**
- * As contas a prazo que um pagamento acabou de descontar: os consumos da
- * Takeat de `turnos` que estão no dia lido (`dia`) e ainda não estavam
- * gravados (`salvo`).
- */
-export function contasAQuitar(salvo: Dia, dia: Dia, turnos: Turno[], pagamento: string, equipe: Pessoa[]): AQuitar[] {
-  const gravadas = new Set(salvo.consumos.map((c) => c.takeat?.comanda));
+/** As contas a prazo que um pagamento desconta: os consumos da Takeat de `turnos` no dia. */
+export function contasAQuitar(dia: Dia, turnos: Turno[], pagamento: string, equipe: Pessoa[]): AQuitar[] {
   return dia.consumos.flatMap((c) =>
-    c.takeat && !gravadas.has(c.takeat.comanda) && turnos.includes(turnoDoConsumo(c))
+    c.takeat && turnos.includes(turnoDoConsumo(c))
       ? [
           {
             comanda: c.takeat.comanda,
@@ -417,6 +364,8 @@ export type Estado = {
   pagamentos?: string[];
   /** Contas a prazo da equipe descontadas e ainda não quitadas na Takeat. */
   quitar?: AQuitar[];
+  /** Comandas a prazo da equipe já lidas da planilha da Takeat: não entram de novo. */
+  prazoLidas?: number[];
 };
 
 export const diaVazio = (data: string): Dia => ({
