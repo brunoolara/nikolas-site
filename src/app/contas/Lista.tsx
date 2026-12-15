@@ -197,7 +197,7 @@ export default function Lista({ itens, sugestoes, bancos, formas, hoje, gestor, 
 
       {!emAberto.length ? (
         <p className="mt-8 rounded-[var(--p-raio)] border border-dashed border-linha bg-white/60 p-6 text-center text-sm text-cafe">
-          {gestor ? "Nenhuma conta em aberto para os próximos 60 dias." : "Nenhuma conta vence hoje nem nos próximos 7 dias."}
+          Nenhuma conta em aberto para os próximos 60 dias.
         </p>
       ) : null}
 

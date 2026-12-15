@@ -34,6 +34,8 @@ export type Conta = {
   valor: number;
   vencimento: string;
   pago: boolean;
+  /** Dia da baixa ("AAAA-MM-DD"); null em aberto. */
+  pagoEm: string | null;
   /** "Insumos: Carnes"; nota com itens de várias categorias vira a lista delas. */
   categorias: { nome: string; valor: number }[];
   forma: string | null;
@@ -78,6 +80,7 @@ function normalizar(b: Bruto): Conta {
     valor: Number(b.value),
     vencimento: b.due_date.slice(0, 10),
     pago: b.paid,
+    pagoEm: b.paid_at ? b.paid_at.slice(0, 10) : null,
     categorias: [...porCategoria].map(([nome, valor]) => ({ nome, valor })),
     forma: b.payment_method?.name ?? null,
     formaId: b.payment_method?.id ?? null,

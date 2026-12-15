@@ -113,6 +113,22 @@ export type Item = {
   pagaAqui: string | null;
 };
 
+/** Uma linha de "Pagas": boleto ou nota paga na Takeat, ou conta lançada aqui já paga. */
+export type Paga = {
+  chave: string;
+  titulo: string;
+  descricao: string;
+  valor: number;
+  /** Vencimento ou dia combinado; null = estava a programar. */
+  data: string | null;
+  pagoEm: string | null;
+  forma: string | null;
+  nota: string | null;
+  categoria: string | null;
+  /** Conta lançada aqui: quem marcou como paga. */
+  pagoPor: string | null;
+};
+
 /** Uma nota que chegou na Takeat com o mesmo valor de um boleto lançado aqui "com nota". */
 export type Sugestao = {
   painelId: string;
@@ -220,6 +236,52 @@ export function sugerirNotas(todas: Conta[], painel: Painel): Sugestao[] {
     });
   }
   return sugestoes;
+}
+
+/**
+ * "Pagas" do mês (pelo vencimento): da Takeat, só boletos e notas (Pix,
+ * cheque, folha e sangria lançados direto lá ficam de fora; a Lorena vê esta
+ * lista, pedido do Bruno em 15/12/2026), e as contas lançadas aqui que já
+ * foram pagas. Conta daqui que já subiu aparece uma vez só, com o pagamento
+ * daqui; ligada a uma nota, aparece como a nota.
+ */
+export function montarPagas(todas: Conta[], painel: Painel, mes: string): Paga[] {
+  const subidas = new Set(painel.contas.map((c) => c.takeatId).filter((id) => id !== null));
+  const daTakeat = semFora(todas, painel)
+    .filter((c) => c.pago && !subidas.has(c.id) && (c.nota !== null || /boleto/i.test(c.forma ?? "")))
+    .map(
+      (c): Paga => ({
+        chave: `t${c.id}`,
+        titulo: c.titulo,
+        descricao: c.descricao,
+        valor: c.valor,
+        data: c.vencimento,
+        pagoEm: c.pagoEm,
+        forma: c.forma,
+        nota: c.nota,
+        categoria: c.categorias[0]?.nome ?? null,
+        pagoPor: null,
+      }),
+    );
+  const daqui = painel.contas
+    .filter((c) => c.pagamento && c.notaTakeat === null && (c.data ?? c.pagamento.dia).startsWith(mes))
+    .map(
+      (c): Paga => ({
+        chave: `p${c.id}`,
+        titulo: c.fornecedor,
+        descricao: c.descricao,
+        valor: c.valor,
+        data: c.data,
+        pagoEm: c.pagamento!.dia,
+        forma: ROTULO_FORMA[c.pagamento!.forma],
+        nota: null,
+        categoria: c.categoria,
+        pagoPor: c.pagamento!.nome,
+      }),
+    );
+  return [...daTakeat, ...daqui].sort(
+    (a, b) => (b.pagoEm ?? "").localeCompare(a.pagoEm ?? "") || b.valor - a.valor,
+  );
 }
 
 /** Pagas pelo painel que ainda não estão na Takeat: sobem na sessão da semana (com nota, quem sobe é a nota). */

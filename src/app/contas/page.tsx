@@ -1,10 +1,11 @@
-// Contas a pagar: as da Takeat e as lançadas no painel (Nova conta). Duas abas pelo endereço:
+// Contas a pagar: as da Takeat e as lançadas no painel (Nova conta). Abas pelo endereço:
 // - A pagar (padrão): vencidas, hoje, próximos dias e a programar, com "Copiar código" e "Paguei";
+// - Pagas (?ver=pagas&mes=AAAA-MM): boletos e notas pagos e as contas daqui já pagas;
 // - Por mês (?ver=mes&mes=AAAA-MM): quanto vai para cada categoria no mês,
 //   pago e a pagar, e as compras sem nota fiscal.
-// Isso é a visão dos gestores. O funcionário (pedido do Bruno em 30/11/2026)
-// lança contas e vê só as de hoje e dos próximos 7 dias, cada uma com o seu
-// valor, sem total nenhum, sem "Por mês" e sem o "Paguei".
+// Isso é a visão dos gestores. O funcionário (pedidos do Bruno em 30/11 e
+// 15/12/2026) lança contas e vê o A pagar inteiro e as Pagas, cada conta com
+// o seu valor, sem total nenhum, sem "Por mês" e sem o "Paguei".
 
 import Link from "next/link";
 import Cabecalho from "@/components/painel/Cabecalho";
@@ -13,7 +14,7 @@ import { hoje, somarDias } from "@/lib/posts/tipos";
 import { reais } from "@/lib/caixinha/tipos";
 import { DIAS_ATRAS, lerAbertas, lerMes, lerOpcoes, type Conta } from "@/lib/contas/takeat";
 import { lerPainel } from "@/lib/contas/painel";
-import { montarItens, paraSubir, semFora, sugerirNotas, type Painel } from "@/lib/contas/tipos";
+import { montarItens, montarPagas, paraSubir, semFora, sugerirNotas, type Painel } from "@/lib/contas/tipos";
 import { mensagemDe } from "@/lib/takeat/cliente";
 import { ehGestor } from "@/lib/notificacoes/armazem";
 import Icone from "@/components/painel/Icone";
@@ -41,6 +42,7 @@ export default async function Contas({ searchParams }: PageProps<"/contas">) {
   const busca = await searchParams;
   const dia = hoje();
   const porMes = gestor && busca.ver === "mes";
+  const pagas = busca.ver === "pagas";
   const mes = typeof busca.mes === "string" && MES.test(busca.mes) ? busca.mes : dia.slice(0, 7);
 
   return (
@@ -50,7 +52,7 @@ export default async function Contas({ searchParams }: PageProps<"/contas">) {
         descricao={
           gestor
             ? "As notas vêm da Takeat; o que não tem nota é lançado aqui. Conta que não aparece ainda não foi lançada: lance antes de pagar."
-            : "O que vence hoje e nos próximos 7 dias. Boleto, Pix, cheque ou dinheiro sem nota: lance em Nova conta."
+            : "As contas em aberto e, em Pagas, as que já foram pagas. Boleto, Pix, cheque ou dinheiro sem nota: lance em Nova conta."
         }
         acoes={
           <Link href="/contas/nova" className="p-btn p-btn-primario">
@@ -59,23 +61,31 @@ export default async function Contas({ searchParams }: PageProps<"/contas">) {
           </Link>
         }
       />
-      {gestor ? (
-        <nav className="p-abas mt-6" aria-label="Visões">
-          <Link href="/contas" className="p-aba" aria-current={porMes ? undefined : "page"}>
-            A pagar
-          </Link>
+      <nav className="p-abas mt-6" aria-label="Visões">
+        <Link href="/contas" className="p-aba" aria-current={porMes || pagas ? undefined : "page"}>
+          A pagar
+        </Link>
+        <Link href={`/contas?ver=pagas&mes=${mes}`} className="p-aba" aria-current={pagas ? "page" : undefined}>
+          Pagas
+        </Link>
+        {gestor ? (
           <Link href={`/contas?ver=mes&mes=${mes}`} className="p-aba" aria-current={porMes ? "page" : undefined}>
             Por mês
           </Link>
-        </nav>
-      ) : null}
-      {(busca.lancada === "1" || busca.editada === "1") && !porMes ? (
+        ) : null}
+      </nav>
+      {(busca.lancada === "1" || busca.editada === "1") && !porMes && !pagas ? (
         <p role="status" className="p-aviso p-aviso-ok mt-6">
           {busca.editada === "1" ? "Conta alterada." : "Conta lançada."}
-          {gestor ? "" : " Aqui aparecem só as que vencem hoje e nos próximos 7 dias."}
         </p>
       ) : null}
-      {porMes ? <PorMes mes={mes} dia={dia} /> : <APagar dia={dia} gestor={gestor} usuario={sessao.usuario} />}
+      {porMes ? (
+        <PorMes mes={mes} dia={dia} />
+      ) : pagas ? (
+        <Pagas mes={mes} gestor={gestor} />
+      ) : (
+        <APagar dia={dia} gestor={gestor} usuario={sessao.usuario} />
+      )}
     </div>
   );
 }
@@ -108,13 +118,13 @@ async function APagar({ dia, gestor, usuario }: { dia: string; gestor: boolean; 
     </p>
   ) : null;
 
-  // funcionário: só hoje e os próximos 7 dias, sem números de resumo
+  // funcionário: a lista inteira, sem números de resumo
   if (!gestor)
     return (
       <>
         {aviso}
         <Lista
-          itens={itens.filter((c) => c.data !== null && c.data >= dia && c.data <= somarDias(dia, 7))}
+          itens={itens}
           sugestoes={sugerirNotas(contas, painel)}
           bancos={[]}
           formas={[]}
@@ -182,6 +192,83 @@ function Kpi({ rotulo, valor, n, alerta }: { rotulo: string; valor: number; n: n
   );
 }
 
+/** Navegação de mês das abas Pagas e Por mês. */
+function Meses({ mes, ver }: { mes: string; ver: "pagas" | "mes" }) {
+  return (
+    <div className="mt-6 flex items-center justify-between gap-2">
+      <Link href={`/contas?ver=${ver}&mes=${mesVizinho(mes, -1)}`} className="p-btn p-btn-fantasma p-btn-sm" aria-label="Mês anterior">
+        ←
+      </Link>
+      <h2 className="font-display text-2xl first-letter:uppercase">{nomeMes(mes)}</h2>
+      <Link href={`/contas?ver=${ver}&mes=${mesVizinho(mes, 1)}`} className="p-btn p-btn-fantasma p-btn-sm" aria-label="Próximo mês">
+        →
+      </Link>
+    </div>
+  );
+}
+
+async function Pagas({ mes, gestor }: { mes: string; gestor: boolean }) {
+  let lista: ReturnType<typeof montarPagas>;
+  try {
+    const [doMes, painel] = await Promise.all([lerMes(mes), lerPainel()]);
+    lista = montarPagas(doMes, painel, mes);
+  } catch (erro) {
+    return (
+      <p role="alert" className="p-aviso p-aviso-erro mt-6">
+        {mensagemDe(erro)}
+      </p>
+    );
+  }
+  const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+
+  return (
+    <>
+      <Meses mes={mes} ver="pagas" />
+      <p className="mt-3 text-sm text-cafe">
+        Pelo vencimento: boletos e notas pagos na Takeat e as contas lançadas aqui que já foram pagas, da mais recente
+        para a mais antiga.
+      </p>
+      {lista.length ? (
+        <section className="p-cartao mt-4 overflow-hidden">
+          <div className="flex items-baseline justify-between gap-3 border-b border-linha px-4 py-3 text-sm font-semibold text-cafe">
+            <span>
+              {lista.length} {lista.length === 1 ? "conta paga" : "contas pagas"}
+            </span>
+            {gestor ? <span className="tabular-nums">{reais(soma(lista))}</span> : null}
+          </div>
+          <ul className="divide-y divide-linha/70">
+            {lista.map((c) => (
+              <li key={c.chave} className="flex items-baseline justify-between gap-3 px-4 py-3">
+                <span className="min-w-0">
+                  <span className="block font-semibold leading-snug">{c.titulo}</span>
+                  {c.descricao && c.descricao !== c.titulo ? (
+                    <span className="block text-sm text-cafe">{c.descricao}</span>
+                  ) : null}
+                  <span className="mt-0.5 block text-sm text-[var(--color-verde-escuro)]">
+                    {c.pagoEm ? `Pago em ${ddmm(c.pagoEm)}` : "Pago"}
+                    {c.pagoPor ? ` por ${c.pagoPor}` : ""}
+                    {c.forma ? ` · ${c.forma}` : ""}
+                  </span>
+                  <span className="block text-xs text-cafe">
+                    {c.data ? `Vencimento ${ddmm(c.data)}` : "Estava a programar"}
+                    {c.nota ? ` · Nota ${c.nota}` : ""}
+                    {c.categoria ? ` · ${c.categoria}` : ""}
+                  </span>
+                </span>
+                <span className="shrink-0 font-semibold tabular-nums">{reais(c.valor)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : (
+        <p className="mt-8 rounded-[var(--p-raio)] border border-dashed border-linha bg-white/60 p-6 text-center text-sm text-cafe">
+          Nenhum boleto ou nota pago com vencimento neste mês.
+        </p>
+      )}
+    </>
+  );
+}
+
 type Linha = { nome: string; pago: number; aberto: number };
 
 async function PorMes({ mes, dia }: { mes: string; dia: string }) {
@@ -230,15 +317,7 @@ async function PorMes({ mes, dia }: { mes: string; dia: string }) {
 
   return (
     <>
-      <div className="mt-6 flex items-center justify-between gap-2">
-        <Link href={`/contas?ver=mes&mes=${mesVizinho(mes, -1)}`} className="p-btn p-btn-fantasma p-btn-sm" aria-label="Mês anterior">
-          ←
-        </Link>
-        <h2 className="font-display text-2xl first-letter:uppercase">{nomeMes(mes)}</h2>
-        <Link href={`/contas?ver=mes&mes=${mesVizinho(mes, 1)}`} className="p-btn p-btn-fantasma p-btn-sm" aria-label="Próximo mês">
-          →
-        </Link>
-      </div>
+      <Meses mes={mes} ver="mes" />
 
       <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Kpi rotulo="Total do mês" valor={soma(contas)} n={contas.length} />
