@@ -22,6 +22,8 @@ import BarraInferior, { type Atalho } from "./BarraInferior";
 import AvisoNotificacoes from "./AvisoNotificacoes";
 import Abertura from "./Abertura";
 import CadastroObrigatorio from "./CadastroObrigatorio";
+import ComunicadoObrigatorio from "./ComunicadoObrigatorio";
+import { pendentesDe } from "@/lib/comunicados";
 import { faltaNoCadastro } from "@/lib/acessos/cadastro";
 import { lerUsuarios } from "@/lib/acessos/usuarios";
 import { lerEquipe } from "@/lib/caixinha/armazem";
@@ -104,6 +106,13 @@ function atalhosDe(sessao: Sessao): Atalho[] {
       descricao: "O que alguém da equipe consumiu hoje",
       icone: "caixinha",
     });
+  if (ehGestor(sessao))
+    a.push({
+      href: "/avisos/comunicados",
+      nome: "Novo comunicado",
+      descricao: "Um aviso para a equipe, com confirmação de leitura",
+      icone: "sino",
+    });
   if (sessao.master)
     a.push({ href: "/posts/novo", nome: "Novo post", descricao: "Para o status do WhatsApp", icone: "posts" });
   return a;
@@ -127,6 +136,19 @@ async function Pendencias({ sessao, atual }: { sessao: Sessao; atual: Secao }) {
     const u = usuarios.find((x) => x.usuario === sessao.usuario);
     const falta = u ? faltaNoCadastro(u, equipe) : [];
     if (falta.length) return <CadastroObrigatorio falta={falta} />;
+  }
+  const comunicados = await pendentesDe(sessao.usuario).catch(() => []);
+  if (comunicados.length) {
+    const c = comunicados[0];
+    return (
+      <ComunicadoObrigatorio
+        key={c.id}
+        id={c.id}
+        titulo={c.titulo}
+        texto={c.texto}
+        restantes={comunicados.length - 1}
+      />
+    );
   }
   return !sessao.master && atual !== "perfil" && pushConfigurado() && tiposDe(sessao).length ? (
     <AvisoNotificacoes chavePublica={chavePublica()} />

@@ -12,7 +12,8 @@ import Icone, { type NomeIcone } from "@/components/painel/Icone";
 import { sessaoAtual } from "@/lib/acessos/sessao";
 import { avisosDe } from "@/lib/avisos";
 import { historicoDe, marcarVisto, type ItemHistorico } from "@/lib/notificacoes/historico";
-import type { TipoAviso } from "@/lib/notificacoes/armazem";
+import { ehGestor, type TipoAviso } from "@/lib/notificacoes/armazem";
+import { comunicadosDe } from "@/lib/comunicados";
 
 const FUSO = "America/Sao_Paulo";
 const ICONE: Record<TipoAviso, NomeIcone> = {
@@ -73,7 +74,11 @@ export default async function Avisos() {
   // o layout já barra, mas o Next pode pedir só a página sem rodar o layout
   const sessao = await sessaoAtual();
   if (!sessao) redirect("/");
-  const [pendencias, historico] = await Promise.all([avisosDe(sessao), historicoDe(sessao.usuario)]);
+  const [pendencias, historico, comunicados] = await Promise.all([
+    avisosDe(sessao),
+    historicoDe(sessao.usuario),
+    comunicadosDe(sessao.usuario),
+  ]);
   // abriu Avisos: o sino zera até chegar algo novo
   after(() => marcarVisto(sessao.usuario, pendencias.map((a) => a.chave)).catch(() => {}));
 
@@ -86,6 +91,29 @@ export default async function Avisos() {
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:py-10">
       <Cabecalho titulo="Avisos" />
+
+      {ehGestor(sessao) ? (
+        <Link href="/avisos/comunicados" className="p-btn p-btn-primario mt-6 min-h-11 w-full sm:w-auto">
+          Escrever comunicado para a equipe
+        </Link>
+      ) : null}
+
+      {comunicados.length ? (
+        <section className="mt-6">
+          <h2 className="p-rotulo">Comunicados</h2>
+          <ul className="mt-2 grid gap-2">
+            {comunicados.slice(0, 10).map((c) => (
+              <li key={c.id} className="p-cartao p-4">
+                <p className="text-[15px] font-semibold leading-snug">{c.titulo}</p>
+                <p className="mt-1 whitespace-pre-wrap text-sm text-cafe">{c.texto}</p>
+                {c.leituras[sessao.usuario] ? (
+                  <p className="mt-2 text-xs text-cafe">Você confirmou que está ciente.</p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {pendencias.length ? (
         <section className="mt-6">

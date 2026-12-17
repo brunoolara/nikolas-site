@@ -55,6 +55,12 @@ html:has(.painel) {
     transform: translateY(100%);
   }
 }
+@keyframes p-janela-entra {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
 
 /* ------------------------------------------------------------------------
    Sistema visual do painel (redesenho de 10/11/2026)
@@ -598,6 +604,26 @@ html:has(.painel) {
   }
   .p-folha[open] {
     animation: p-folha-entra 0.2s ease-out;
+  }
+
+  /* Janela no meio da tela (o comunicado): pede atenção, não é um atalho */
+  .p-janela {
+    inset: 0;
+    margin: auto;
+    padding: 0;
+    border: 0;
+    width: min(26rem, calc(100% - 2rem));
+    max-height: 85dvh;
+    background: #fff;
+    color: var(--color-tinta);
+    border-radius: 24px;
+    box-shadow: var(--p-sombra-alta);
+  }
+  .p-janela::backdrop {
+    background: rgb(27 23 16 / 0.55);
+  }
+  .p-janela[open] {
+    animation: p-janela-entra 0.18s ease-out;
   }
 
   /* Blocos de espera (Carregando.tsx): cinza que respira devagar */

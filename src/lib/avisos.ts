@@ -12,6 +12,7 @@ import { lerContagem } from "@/lib/estoque/armazem";
 import { rotuloSemana, semanaDe } from "@/lib/estoque/categorias";
 import { lerEstado } from "@/lib/caixinha/armazem";
 import { historicoDe, vistoDe } from "@/lib/notificacoes/historico";
+import { pendentesDe } from "@/lib/comunicados";
 
 export type Aviso = {
   chave: string;
@@ -124,12 +125,14 @@ export const contarNovos = cache(async (sessao: Sessao): Promise<number> => {
 });
 
 async function contar(sessao: Sessao): Promise<number> {
-  const [avisos, visto, historico] = await Promise.all([
+  const [avisos, visto, historico, comunicados] = await Promise.all([
     avisosDe(sessao),
     vistoDe(sessao.usuario),
     historicoDe(sessao.usuario),
+    pendentesDe(sessao.usuario),
   ]);
   const pendencias = avisos.filter((a) => a.tipo === "alerta" && !visto?.chaves.includes(a.chave)).length;
   const notificacoes = historico.filter((i) => !visto || i.em > visto.em).length;
-  return pendencias + notificacoes;
+  // comunicado sem "Estou ciente" conta até ser confirmado
+  return pendencias + notificacoes + comunicados.length;
 }
