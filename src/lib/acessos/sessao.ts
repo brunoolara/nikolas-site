@@ -31,7 +31,7 @@ import {
 const COOKIE = "sessao";
 const DIAS_30 = 60 * 60 * 24 * 30;
 
-export type Sessao = { usuario: string; nome: string; master: boolean; areas: Area[]; pessoa?: string; gestor?: boolean };
+export type Sessao = { usuario: string; nome: string; master: boolean; areas: Area[]; pessoa?: string; gestor?: boolean; socio?: boolean };
 
 function senhaMaster(): string | null {
   const s = process.env.SENHA_PAINEL;
@@ -169,6 +169,7 @@ export const sessaoAtual = cache(async (): Promise<Sessao | null> => {
     areas: u.areas,
     ...(u.pessoa ? { pessoa: u.pessoa } : {}),
     ...(u.gestor ? { gestor: true } : {}),
+    ...(u.gestor && u.socio ? { socio: true } : {}),
   };
   anotarVisita(sessao);
   return sessao;
@@ -188,6 +189,9 @@ export async function exigir(area: Area | "master"): Promise<{ sessao: Sessao; l
 export async function pode(area: Area): Promise<boolean> {
   return Boolean((await sessaoAtual())?.areas.includes(area));
 }
+
+/** Vê os pagamentos de toda a equipe: o master e quem está marcado como sócio. */
+export const ehSocio = (s: Sessao) => s.master || Boolean(s.socio);
 
 export async function eMaster(): Promise<boolean> {
   return Boolean((await sessaoAtual())?.master);

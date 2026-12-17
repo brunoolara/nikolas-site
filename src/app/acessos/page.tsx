@@ -30,6 +30,7 @@ export default async function Acessos() {
         ativo={u.ativo}
         pessoa={u.pessoa ?? ""}
         gestor={Boolean(u.gestor)}
+        socio={Boolean(u.gestor && u.socio)}
         cpf={u.cpf}
         celular={u.celular}
         equipe={equipe}

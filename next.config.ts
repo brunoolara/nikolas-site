@@ -1,6 +1,11 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // os PDFs da Omni (recibos da folha) passam de 1 MB, o limite padrão;
+  // 4 MB fica abaixo do limite de 4,5 MB da Vercel
+  experimental: {
+    serverActions: { bodySizeLimit: "4mb" },
+  },
   // URLs do site antigo (Google Sites) continuam funcionando.
   async redirects() {
     return [

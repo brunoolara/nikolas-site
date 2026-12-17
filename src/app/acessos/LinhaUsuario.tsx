@@ -17,12 +17,13 @@ type Props = {
   ativo: boolean;
   pessoa: string;
   gestor: boolean;
+  socio: boolean;
   cpf?: string;
   celular?: string;
   equipe: DaEquipe[];
 };
 
-export default function LinhaUsuario({ usuario, nome, areas, ativo, pessoa, gestor, cpf, celular, equipe }: Props) {
+export default function LinhaUsuario({ usuario, nome, areas, ativo, pessoa, gestor, socio, cpf, celular, equipe }: Props) {
   const [aviso, setAviso] = useState("");
   const [novaSenha, setNovaSenha] = useState<string | null>(null);
   const [ocupado, iniciar] = useTransition();
@@ -49,6 +50,7 @@ export default function LinhaUsuario({ usuario, nome, areas, ativo, pessoa, gest
         <h3 className="font-semibold">
           {nome} <span className="font-normal text-cafe">· {usuario}</span>
         </h3>
+        {socio ? <span className="p-selo p-selo-verde">Sócio</span> : null}
         {ativo ? null : <span className="p-selo p-selo-vermelho">Desativado</span>}
       </div>
       <p className="mt-1 text-sm tabular-nums text-cafe">
@@ -135,6 +137,17 @@ export default function LinhaUsuario({ usuario, nome, areas, ativo, pessoa, gest
         >
           {gestor ? "Passar para Funcionários" : "Passar para Gestores"}
         </button>
+        {gestor ? (
+          <button
+            type="button"
+            disabled={ocupado}
+            onClick={() => alterar({ socio: !socio })}
+            className="p-btn p-btn-secundario p-btn-sm"
+            title="Sócio vê os pagamentos de toda a equipe: salário, 13º e holerites"
+          >
+            {socio ? "Tirar de sócio" : "Marcar como sócio"}
+          </button>
+        ) : null}
         <button type="button" disabled={ocupado} onClick={excluir} className="p-btn p-btn-perigo p-btn-sm ml-auto">
           Excluir
         </button>

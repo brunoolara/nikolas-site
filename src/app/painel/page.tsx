@@ -21,6 +21,7 @@ type Bloco = {
   master?: boolean;
   gestor?: boolean;
   equipe?: boolean;
+  pagamentos?: boolean;
 };
 
 const BLOCOS: Bloco[] = [
@@ -58,6 +59,13 @@ const BLOCOS: Bloco[] = [
     nome: "Minha caixinha",
     icone: "caixinha",
     descricao: "Os turnos em que você trabalhou, a sua parte da taxa, o seu consumo e os pagamentos.",
+  },
+  {
+    pagamentos: true,
+    href: "/pagamentos",
+    nome: "Pagamentos",
+    icone: "holerite",
+    descricao: "Seu salário e 13º: quanto e quando você recebe, com o holerite.",
   },
   {
     equipe: true,

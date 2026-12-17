@@ -7,6 +7,7 @@ export type NomeIcone =
   | "posts"
   | "caixinha"
   | "adiantamento"
+  | "holerite"
   | "acessos"
   | "registro"
   | "imprimir"
@@ -62,6 +63,12 @@ const TRACOS: Record<NomeIcone, React.ReactNode> = {
     <>
       <rect x="2" y="6" width="20" height="12" rx="2" />
       <path d="M12 9v6M14.5 10.2c-.4-.7-1.3-1.2-2.5-1.2-1.4 0-2.5.7-2.5 1.6 0 2.3 5 1.1 5 3.3 0 .9-1.1 1.6-2.5 1.6-1.2 0-2.1-.5-2.5-1.2" />
+    </>
+  ),
+  holerite: (
+    <>
+      <path d="M6 3h9l4 4v14H6z" />
+      <path d="M15 3v4h4M9 11h7M9 14.5h7M9 18h4" />
     </>
   ),
   acessos: (

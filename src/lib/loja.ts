@@ -8,7 +8,7 @@
 // - Arquivos JSON ficam na tabela `loja` (caminho → conteúdo em texto), com
 //   uma `versao` que faz o papel do etag: put com ifMatch só grava se a versão
 //   for a mesma que foi lida, e falha se alguém gravou no meio.
-// - Imagens (.jpg, .png) ficam no bucket privado `loja` do Storage.
+// - Imagens (.jpg, .png) e PDFs (os holerites) ficam no bucket privado `loja` do Storage.
 //
 // A chave service_role fica só na Vercel (SUPABASE_SERVICE_ROLE_KEY); a
 // tabela e o bucket não têm política nenhuma, então só o servidor acessa.
@@ -19,7 +19,7 @@ type Get = { statusCode: 200; stream: ReadableStream<Uint8Array>; blob: { etag: 
 type OpcoesPut = { access?: "private"; contentType?: string; allowOverwrite?: boolean; ifMatch?: string };
 
 const BUCKET = "loja";
-const ehImagem = (caminho: string) => /\.(jpe?g|png)$/i.test(caminho);
+const ehBinario = (caminho: string) => /\.(jpe?g|png|pdf)$/i.test(caminho);
 
 function config() {
   const bruto = process.env.SUPABASE_URL?.trim();
@@ -54,7 +54,7 @@ async function falha(res: Response, o: string): Promise<never> {
 
 /** Lê um arquivo. null se não existe. */
 export async function get(caminho: string, _opcoes?: { access?: "private"; useCache?: boolean }): Promise<Get | null> {
-  if (ehImagem(caminho)) {
+  if (ehBinario(caminho)) {
     const res = await pedir(objeto(caminho));
     if (res.status === 400 || res.status === 404) return null;
     if (!res.ok || !res.body) return falha(res, `ler ${caminho}`);
@@ -95,7 +95,7 @@ const novaVersao = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
  * casos, se não der, lança erro (quem chama relê e tenta de novo).
  */
 export async function put(caminho: string, corpo: string | Blob, opcoes: OpcoesPut = {}): Promise<{ pathname: string }> {
-  if (ehImagem(caminho)) {
+  if (ehBinario(caminho)) {
     const res = await pedir(objeto(caminho), {
       method: "POST",
       body: corpo,
@@ -137,8 +137,8 @@ export async function put(caminho: string, corpo: string | Blob, opcoes: OpcoesP
 /** Apaga um ou vários arquivos. */
 export async function del(caminhos: string | string[]): Promise<void> {
   const lista = Array.isArray(caminhos) ? caminhos : [caminhos];
-  const imagens = lista.filter(ehImagem);
-  const dados = lista.filter((c) => !ehImagem(c));
+  const imagens = lista.filter(ehBinario);
+  const dados = lista.filter((c) => !ehBinario(c));
   if (imagens.length) {
     const res = await pedir(`/storage/v1/object/${BUCKET}`, {
       method: "DELETE",

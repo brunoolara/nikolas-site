@@ -23,6 +23,8 @@ export type Usuario = {
   pessoa?: string;
   /** Gestor (sócios e gerência) ou funcionário. Só separa as listas em Acessos. */
   gestor?: boolean;
+  /** Sócio: vê os pagamentos de toda a equipe (salário, 13º, holerites). Só para gestor. */
+  socio?: boolean;
   /** Preenchidos pela própria pessoa no Perfil, só números. */
   cpf?: string;
   celular?: string;

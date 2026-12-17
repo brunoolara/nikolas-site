@@ -67,7 +67,7 @@ export async function acaoCriarUsuario(_estado: Resultado, dados: FormData): Pro
 }
 
 /** `pessoa: null` desfaz a ligação com a equipe da Caixinha. */
-export type Mudanca = { areas?: Area[]; ativo?: boolean; senha?: string; nome?: string; pessoa?: string | null; gestor?: boolean };
+export type Mudanca = { areas?: Area[]; ativo?: boolean; senha?: string; nome?: string; pessoa?: string | null; gestor?: boolean; socio?: boolean };
 
 export async function acaoAlterarUsuario(usuario: string, mudanca: Mudanca): Promise<Resultado> {
   if (!(await eMaster())) return { ok: false, mensagem: "Só o master altera funcionários." };
@@ -96,7 +96,14 @@ export async function acaoAlterarUsuario(usuario: string, mudanca: Mudanca): Pro
   if (mudanca.ativo !== undefined) novo.ativo = mudanca.ativo;
   if (mudanca.gestor !== undefined) {
     if (mudanca.gestor) novo.gestor = true;
-    else delete novo.gestor;
+    else {
+      delete novo.gestor;
+      delete novo.socio;
+    }
+  }
+  if (mudanca.socio !== undefined) {
+    if (mudanca.socio && novo.gestor) novo.socio = true;
+    else delete novo.socio;
   }
   if (mudanca.senha !== undefined) Object.assign(novo, cifrar(mudanca.senha));
   // senha nova ou desativação tiram a pessoa de onde ela estiver logada
@@ -109,7 +116,11 @@ export async function acaoAlterarUsuario(usuario: string, mudanca: Mudanca): Pro
       ? "Senha trocada."
       : mudanca.gestor !== undefined
         ? `${novo.nome} agora está em ${mudanca.gestor ? "Gestores" : "Funcionários"}.`
-        : "Salvo.";
+        : mudanca.socio !== undefined
+          ? novo.socio
+            ? `${novo.nome} agora vê os pagamentos de toda a equipe.`
+            : `${novo.nome} não vê mais os pagamentos da equipe.`
+          : "Salvo.";
   return { ok: true, mensagem };
 }
 

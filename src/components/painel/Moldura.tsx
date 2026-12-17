@@ -12,7 +12,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import Logo from "@/components/Logo";
-import { sessaoAtual, type Sessao } from "@/lib/acessos/sessao";
+import { ehSocio, sessaoAtual, type Sessao } from "@/lib/acessos/sessao";
 import type { Area } from "@/lib/acessos/areas";
 import { contarNovos } from "@/lib/avisos";
 import Icone, { type NomeIcone } from "./Icone";
@@ -28,7 +28,7 @@ import { lerEquipe } from "@/lib/caixinha/armazem";
 import { ehGestor, tiposDe } from "@/lib/notificacoes/armazem";
 import { chavePublica, pushConfigurado } from "@/lib/notificacoes/enviar";
 
-export type Secao = "inicio" | Area | "adiantamentos" | "caixa" | "faturamento" | "cmv" | "acessos" | "avisos" | "perfil";
+export type Secao = "inicio" | Area | "adiantamentos" | "pagamentos" | "caixa" | "faturamento" | "cmv" | "acessos" | "avisos" | "perfil";
 
 type Item = {
   chave: Secao;
@@ -41,15 +41,19 @@ type Item = {
   gestor?: boolean;
   /** Quem está na equipe da Caixinha (login com pessoa) e os gestores. */
   equipe?: boolean;
+  /** Quem está na equipe da Caixinha (vê os próprios) e os sócios (veem os de todos). */
+  pagamentos?: boolean;
 };
 
 /** A pessoa vê este item? */
 export const podeVer = (
-  i: { area?: Area; master?: boolean; gestor?: boolean; equipe?: boolean },
+  i: { area?: Area; master?: boolean; gestor?: boolean; equipe?: boolean; pagamentos?: boolean },
   s: Sessao,
   semNada = true,
 ) =>
-  i.master
+  i.pagamentos
+    ? Boolean(s.pessoa) || ehSocio(s)
+    : i.master
     ? s.master
     : i.gestor
       ? ehGestor(s)
@@ -79,6 +83,7 @@ export const ITENS: Item[] = [
     icone: "caixinha",
     area: "minha-caixinha",
   },
+  { chave: "pagamentos", href: "/pagamentos", nome: "Meus pagamentos", icone: "holerite", pagamentos: true },
   { chave: "adiantamentos", href: "/adiantamentos", nome: "Adiantamento", icone: "adiantamento", equipe: true },
   { chave: "estoque", href: "/estoque", nome: "Estoque", icone: "estoque", area: "estoque" },
   { chave: "contas", href: "/contas", nome: "Contas", icone: "contas", area: "contas" },

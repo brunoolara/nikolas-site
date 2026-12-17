@@ -22,6 +22,7 @@ const INTERNAS = [
   "/posts",
   "/caixinha",
   "/minha-caixinha",
+  "/pagamentos",
   "/caixinha-turno",
   "/operacao",
   "/estoque",
