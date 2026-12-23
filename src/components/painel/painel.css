@@ -45,6 +45,17 @@ html:has(.painel) {
   visibility: hidden;
   pointer-events: none;
 }
+/* no computador e no iPad deitado o menu fica fixo à esquerda (MenuFixo.tsx):
+   a página e a barra de salvar começam depois dele */
+@media screen and (min-width: 1024px) {
+  .painel:has(> .p-menu) {
+    --p-menu-largura: 15rem;
+    padding-left: var(--p-menu-largura);
+  }
+  .painel:has(> .p-menu) .p-acoes-fixas {
+    left: var(--p-menu-largura);
+  }
+}
 @keyframes p-gaveta-entra {
   from {
     transform: translateX(-100%);
@@ -475,6 +486,75 @@ html:has(.painel) {
     -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
     translate: 0 var(--p-desvio-baixo, 0px);
+  }
+
+  /* Menu fixo do computador e a lista de áreas, que a gaveta do ☰ também usa.
+     Cada linha tem ícone e nome; a atual fica no contraste invertido. */
+  .p-menu {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 30;
+    display: none;
+    flex-direction: column;
+    width: 15rem;
+    background: var(--color-verde);
+    color: var(--color-papel);
+    border-right: 1px solid var(--color-verde-escuro);
+    translate: 0 var(--p-desvio-topo, 0px);
+  }
+  @media (min-width: 1024px) {
+    .p-menu {
+      display: flex;
+    }
+  }
+  .p-menu-grupo + .p-menu-grupo {
+    margin-top: 0.875rem;
+  }
+  .p-menu-titulo {
+    padding: 0 0.75rem 0.25rem;
+    font-size: 0.8125rem;
+    color: var(--color-cafe);
+  }
+  .p-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 2.25rem;
+    padding: 0.25rem 0.75rem;
+    border-radius: var(--p-raio-sm);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1.25;
+    white-space: nowrap;
+    text-align: left;
+    transition: background-color 0.15s;
+  }
+  .p-menu-item:hover {
+    background: var(--color-creme);
+  }
+  .p-menu-item[aria-current="page"] {
+    background: var(--color-verde);
+    color: var(--color-papel);
+  }
+  /* tela baixa: a rolagem do menu, fina e discreta no verde */
+  .p-menu nav {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(251 248 242 / 0.3) transparent;
+  }
+  .p-menu .p-menu-titulo {
+    color: rgb(251 248 242 / 0.7);
+  }
+  .p-menu .p-menu-item:hover {
+    background: var(--color-verde-escuro);
+  }
+  .p-menu .p-menu-item[aria-current="page"] {
+    background: var(--color-papel);
+    color: var(--color-verde);
+  }
+  @media (pointer: coarse) {
+    .p-menu-item {
+      min-height: 2.75rem;
+    }
   }
 
   /* Rodapé do celular: cinco botões numa cápsula de vidro que flutua acima

@@ -16,12 +16,14 @@ import Logo from "@/components/Logo";
 import Monograma from "./Monograma";
 import Icone from "./Icone";
 import BarraInferior from "./BarraInferior";
+import MenuFixo, { ultimoMenu } from "./MenuFixo";
 
 const INTERNAS = [
   "/alterar-cardapio",
   "/posts",
   "/caixinha",
   "/minha-caixinha",
+  "/adiantamentos",
   "/pagamentos",
   "/caixinha-turno",
   "/operacao",
@@ -84,11 +86,19 @@ export function TelaCarregando() {
   const caminho = usePathname();
   const noPainel = useNoPainel(caminho);
   if (!noPainel) return null;
+  const menu = ultimoMenu();
   return (
     <div className="painel">
-      <header className="p-topo sticky top-0 z-30 border-b border-verde-escuro bg-verde text-papel">
-        <div className="mx-auto flex h-14 max-w-5xl items-center gap-2 px-4 lg:h-auto lg:py-2.5">
-          <span className="-ml-2 flex h-11 w-11 shrink-0 items-center justify-center text-papel lg:hidden" aria-hidden>
+      <MenuFixo
+        itens={menu?.itens ?? []}
+        nome={menu?.nome ?? ""}
+        atual={
+          menu?.itens.find((i) => i.href !== "/" && dentro(caminho, i.href))?.chave ?? secaoDe(caminho)
+        }
+      />
+      <header className="p-topo sticky top-0 z-30 border-b border-verde-escuro bg-verde text-papel lg:hidden">
+        <div className="mx-auto flex h-14 max-w-5xl items-center gap-2 px-4">
+          <span className="-ml-2 flex h-11 w-11 shrink-0 items-center justify-center text-papel" aria-hidden>
             <Icone nome="menu" className="h-6 w-6" />
           </span>
           <span className="flex shrink-0 items-center gap-2.5">

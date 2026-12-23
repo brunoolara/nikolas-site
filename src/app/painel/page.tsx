@@ -50,14 +50,14 @@ const BLOCOS: Bloco[] = [
     area: "caixinha-turno",
     href: "/caixinha-turno",
     nome: "Turno",
-    icone: "caixinha",
+    icone: "turno",
     descricao: "Para o PC do restaurante: marcar quem trabalhou no turno de agora e fechar e pagar.",
   },
   {
     area: "minha-caixinha",
     href: "/minha-caixinha",
     nome: "Minha caixinha",
-    icone: "caixinha",
+    icone: "carteira",
     descricao: "Os turnos em que você trabalhou, a sua parte da taxa, o seu consumo e os pagamentos.",
   },
   {

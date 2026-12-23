@@ -4,13 +4,11 @@
 // áreas que a pessoa pode abrir. Usa <dialog>: o Esc fecha, o foco fica dentro
 // e o resto da tela não recebe toque enquanto está aberto.
 
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
-import Icone, { type NomeIcone } from "./Icone";
+import Icone from "./Icone";
+import ListaMenu, { type ItemMenu } from "./ListaMenu";
 import { acaoSair } from "@/lib/acessos/acoes";
-
-export type ItemMenu = { chave: string; href: string; nome: string; icone: NomeIcone };
 
 export default function MenuLateral({ itens, atual, nome }: { itens: ItemMenu[]; atual: string; nome: string }) {
   const janela = useRef<HTMLDialogElement>(null);
@@ -59,23 +57,7 @@ export default function MenuLateral({ itens, atual, nome }: { itens: ItemMenu[];
           </div>
 
           <nav className="flex-1 overflow-y-auto p-2" aria-label="Áreas do painel">
-            {itens.map((i) => {
-              const ativo = i.chave === atual;
-              return (
-                <Link
-                  key={i.chave}
-                  href={i.href}
-                  aria-current={ativo ? "page" : undefined}
-                  onClick={() => janela.current?.close()}
-                  className={`flex min-h-12 items-center gap-3 rounded-[var(--p-raio-sm)] px-3 text-[15px] font-semibold ${
-                    ativo ? "bg-verde text-papel" : "text-tinta hover:bg-creme"
-                  }`}
-                >
-                  <Icone nome={i.icone} className="h-5 w-5" />
-                  {i.nome}
-                </Link>
-              );
-            })}
+            <ListaMenu itens={itens} atual={atual} aoEscolher={() => janela.current?.close()} />
           </nav>
 
           <div className="border-t border-linha p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">

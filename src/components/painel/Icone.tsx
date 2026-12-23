@@ -6,6 +6,8 @@ export type NomeIcone =
   | "cardapio"
   | "posts"
   | "caixinha"
+  | "turno"
+  | "carteira"
   | "adiantamento"
   | "holerite"
   | "acessos"
@@ -54,9 +56,22 @@ const TRACOS: Record<NomeIcone, React.ReactNode> = {
   ),
   caixinha: (
     <>
-      <rect x="3" y="7" width="18" height="13" rx="2" />
-      <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-      <path d="M12 11v5M9.5 13.5h5" />
+      <circle cx="8.5" cy="8.5" r="5.5" />
+      <path d="M17.6 10.4a5.5 5.5 0 1 1-7.2 7.2" />
+      <path d="M7.7 6.8h1v3.6" />
+    </>
+  ),
+  turno: (
+    <>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
+      <path d="m15.5 11 2.2 2.2L22 9" />
+    </>
+  ),
+  carteira: (
+    <>
+      <path d="M18 7V4H6a2.5 2.5 0 0 0 0 5h14v11H6a2.5 2.5 0 0 1-2.5-2.5v-11" />
+      <path d="M20 12.5h-4a2 2 0 0 0 0 4h4" />
     </>
   ),
   adiantamento: (
@@ -121,7 +136,8 @@ const TRACOS: Record<NomeIcone, React.ReactNode> = {
   ),
   cmv: (
     <>
-      <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+      <path d="M11 4a8.5 8.5 0 1 0 9 9h-9Z" />
+      <path d="M15 3.5A7 7 0 0 1 20.5 9H15Z" />
     </>
   ),
   contas: (
@@ -139,9 +155,8 @@ const TRACOS: Record<NomeIcone, React.ReactNode> = {
   ),
   caixa: (
     <>
-      <rect x="2" y="6" width="20" height="12" rx="2" />
-      <circle cx="12" cy="12" r="2.5" />
-      <path d="M6 9.5v5M18 9.5v5" />
+      <rect x="3" y="12" width="18" height="8" rx="2" />
+      <path d="M5 12l1.5-5h11l1.5 5M12 7V4M8.5 4h7M10 16h4" />
     </>
   ),
   moto: (
